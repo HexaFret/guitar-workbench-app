@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fretboard Lab · Guitar Workbench</title>
+  <link rel="stylesheet" href="./lab/styles.css">
+  <script type="module" src="./lab/app.js"></script>
+</head>
+<body>
+<main>
+  <header class="page-header">
+    <div><p class="brand">Guitar Workbench</p><h1>Fretboard Lab</h1></div>
+    <a class="jump" href="#appearance">Appearance</a>
+  </header>
+
+  <section class="panel harmony" aria-label="Key and diatonic harmony">
+    <div class="harmony-top">
+      <div class="fields">
+        <label>Sounding tonic <select id="tonic"></select></label>
+        <label>Spelling <select id="spelling"></select></label>
+        <label>Scale mode <select id="mode"><option value="major">Major</option><option value="naturalMinor">Natural minor</option></select></label>
+      </div>
+      <p id="sounding" class="key" aria-live="polite"></p>
+    </div>
+    <div id="chords" class="chords" role="group" aria-label="Diatonic chords"></div>
+    <div class="chord-summary">
+      <div><h2 id="chord-name"></h2><ul id="chord-notes" aria-label="Chord notes"></ul></div>
+      <div class="audio"><button id="play" class="accent" type="button">Play chord tones</button><button id="stop" type="button" disabled>Stop</button></div>
+    </div>
+    <p id="audio-status" class="status" role="status"></p>
+  </section>
+
+  <section class="panel board-panel" aria-labelledby="board-heading">
+    <div class="board-header">
+      <h2 id="board-heading">Fretboard</h2>
+      <div class="fields board-controls">
+        <label>Labels <select id="labels"><option value="name">Note names</option><option value="degree">Scale degrees</option><option value="interval">Chord intervals</option></select></label>
+        <label>Spacing <select id="spacing"><option value="uniform">Uniform</option><option value="proportional">Proportional</option></select></label>
+        <label>Last physical fret <select id="last"></select></label>
+        <label>Capo <select id="capo"></select></label>
+      </div>
+      <label class="toggle"><input type="checkbox" id="show-scale" checked> Show other scale notes</label>
+    </div>
+    <div class="scroll" id="scroll" tabindex="0" role="region" aria-label="Scrollable fretboard" aria-describedby="board-help">
+      <svg id="board" xmlns="http://www.w3.org/2000/svg" aria-label="Interactive standard-tuning fretboard"></svg>
+    </div>
+    <div class="board-footer">
+      <ul class="legend" aria-label="Marker legend">
+        <li><span class="swatch root"></span>Chord root</li>
+        <li><span class="swatch chord"></span>Other chord tone</li>
+        <li><span class="swatch scale"></span>Other scale note</li>
+      </ul>
+      <p id="board-help">Tap or click a marker to hear it. Scroll sideways for more frets.</p>
+    </div>
+  </section>
+
+  <details class="panel appearance" id="appearance">
+    <summary>Appearance</summary>
+    <div class="appearance-body">
+      <div class="fields">
+        <label>Marker preset <select id="preset"><option value="blue">Gold and blue</option><option value="purple">Gold and purple</option><option value="turquoise">Gold and turquoise</option><option value="custom" disabled>Custom</option></select></label>
+        <label>Fretboard finish <select id="finish"><option value="black">Black</option><option value="ebony">Ebony</option><option value="charcoal">Charcoal</option></select></label>
+      </div>
+      <div id="colors" class="color-fields"></div>
+      <p id="color-error" class="error" role="status"></p>
+      <ul id="warnings" class="warnings" aria-live="polite"></ul>
+      <button id="restore" type="button">Restore appearance defaults</button>
+    </div>
+  </details>
+</main>
+</body>
+</html>
