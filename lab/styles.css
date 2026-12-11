@@ -76,7 +76,7 @@ button:disabled { opacity: .55; cursor: default; }
 .scale .marker-shape { stroke: var(--label-fill); stroke-width: 1.5; stroke-dasharray: 2 3; }
 .note-label { fill: var(--label-fill); text-anchor: middle; dominant-baseline: central; font-size: 13px; font-weight: 750; pointer-events: none; }
 .legend { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 14px; }
-.legend li { display: flex; align-items: center; gap: 7px; }
+.legend li:not([hidden]) { display: flex; align-items: center; gap: 7px; }
 .legend, #board-help { font-size: .8rem; color: var(--muted); }
 .swatch { display: inline-block; width: 12px; height: 12px; background: var(--marker-fill); border-radius: 50%; }
 .swatch.root { border-radius: 0; transform: rotate(45deg) scale(.8); }
@@ -99,3 +99,7 @@ input[type="text"] { width: 105px; margin-left: 6px; vertical-align: middle; fon
   .board-controls select { width: 100%; }
   .chords { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+.bass-outline { stroke: white; stroke-width: 2; stroke-dasharray: 4 2; pointer-events: none; }
+.swatch.bass { border: 2px dashed currentColor; border-radius: 50%; background: transparent; }
+#exploration-tones { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; padding-inline-start: 1.25rem; }

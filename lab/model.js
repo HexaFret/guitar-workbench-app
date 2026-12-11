@@ -1,5 +1,6 @@
 import { chordInterval, diatonicHarmony, scaleDegree } from '../theory/harmony.js';
 import { formatNote, parseNote, writtenPitch } from '../theory/pitch.js';
+import { musicalNote } from '../theory/chords.js';
 import { fretPosition } from '../fretboard/positions.js';
 export const tonicSpellings = [
     ['C', 'B#'], ['C#', 'Db'], ['D'], ['Eb', 'D#'], ['E', 'Fb'], ['F', 'E#'],
@@ -51,4 +52,28 @@ export function chordMidi(chord) {
     const root = chord.notes[0];
     const rootMidi = writtenPitch(root, 3).midi;
     return chord.notes.map((note) => rootMidi + chordInterval(root, note).semitones);
+}
+export function explorationNotes(chord, key, lastFret, capo, showScale, labels) {
+    const context = key ? keyHarmony(key.tonic, key.mode) : undefined;
+    const tones = new Map(chord.tones.map((tone) => [tone.note.pitchClass, tone]));
+    return guitarStrings.flatMap(({ number }) => {
+        const notes = [];
+        for (let physical = capo; physical <= lastFret; physical += 1) {
+            const position = fretPosition(number, physical - capo, capo);
+            const pitch = position.pitchClass;
+            const tone = tones.get(pitch);
+            const explicitBass = chord.bass?.pitchClass === pitch;
+            const scaleNote = showScale ? context?.notes.find(({ pitchClass }) => pitchClass === pitch) : undefined;
+            const note = tone?.note ?? (explicitBass ? chord.bass : scaleNote);
+            if (!note)
+                continue;
+            const kind = pitch === chord.root.pitchClass ? 'root' : tone || explicitBass ? 'chord' : 'scale';
+            const name = formatNote(note);
+            const degree = key ? scaleDegree(musicalNote(key.tonic), key.mode, pitch) : null;
+            const label = labels === 'name' ? name : labels === 'degree' ? String(degree ?? '—')
+                : tone?.interval ?? chordInterval(chord.root, note).label;
+            notes.push({ ...position, name, kind, label, explicitBass });
+        }
+        return notes;
+    });
 }

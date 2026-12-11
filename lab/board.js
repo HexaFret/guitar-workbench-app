@@ -58,7 +58,8 @@ export function renderBoard(board, notes, lastFret, capo, spacing, availableWidt
     for (const note of notes) {
         const displayedLabel = note.label === note.name ? '' : `, label ${note.label}`;
         const coordinates = `string ${note.string}, physical fret ${note.physicalFret}, relative fret ${note.relativeFret}`;
-        const label = `${note.name}, ${roleLabels[note.kind].toLowerCase()}${displayedLabel}, ${coordinates}`;
+        const role = note.explicitBass && note.kind === 'chord' ? 'chord or additional bass tone' : roleLabels[note.kind].toLowerCase();
+        const label = `${note.name}, ${role}${note.explicitBass ? ', explicit bass' : ''}${displayedLabel}, ${coordinates}`;
         const marker = svgElement(board, 'g', {
             class: `marker ${note.kind}`, role: 'button', tabindex: 0, 'aria-label': `Play ${label}`,
             'data-midi': note.midi, 'data-string': note.string, 'data-physical': note.physicalFret,
@@ -75,6 +76,10 @@ export function renderBoard(board, notes, lastFret, capo, spacing, availableWidt
         }
         else {
             svgElement(marker, 'circle', { class: 'marker-shape', cx: 0, cy: 0, r: 16 });
+        }
+        if (note.explicitBass) {
+            marker.dataset.explicitBass = 'true';
+            svgElement(marker, 'circle', { class: 'bass-outline', r: 20, fill: 'none' });
         }
         const text = svgElement(marker, 'text', { class: 'note-label', x: 0, y: 0 }, note.label);
         if (note.label.length > 3) {

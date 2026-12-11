@@ -1,9 +1,11 @@
+import { soundingChordMidi } from '../theory/chords.js';
+import { keyLabel } from '../song/harmony.js';
 import { formatNote } from '../theory/pitch.js';
 import { appearanceKey, contrastWarnings, defaults, finishes, isHex, markerText, presets, readAppearance, roleLabels, roles } from './appearance.js';
 import { createPlayback } from './audio.js';
 import { renderBoard } from './board.js';
 import { MAX_CAPO } from './geometry.js';
-import { boardNotes, chordMidi, chordName, keyHarmony, romanNumeral, tonicSpellings } from './model.js';
+import { boardNotes, explorationNotes, chordMidi, chordName, keyHarmony, romanNumeral, tonicSpellings } from './model.js';
 function element(id) {
     return document.querySelector('#' + id);
 }
@@ -21,8 +23,15 @@ const scroll = element('scroll');
 const board = element('board');
 const stop = element('stop');
 const audioStatus = element('audio-status');
+const explorationPanel = element('song-exploration');
+const explorationStop = element('stop-exploration');
+const explorationStatus = element('exploration-audio-status');
+let exploration;
+let previousBoard;
 const playback = createPlayback((playing) => {
-    stop.disabled = !playing;
+    stop.disabled = exploration !== undefined || !playing;
+    explorationStop.disabled = exploration === undefined || !playing;
+    explorationStatus.textContent = exploration && playing ? 'Playing' : '';
     audioStatus.textContent = playing ? 'Playing' : '';
 });
 let chordIndex = 0;
@@ -46,7 +55,9 @@ function updateCapos() {
     capo.value = String(Math.min(previous, maximum));
 }
 function draw() {
-    const notes = boardNotes(key, key.chords[chordIndex], Number(last.value), Number(capo.value), showScale.checked, labels.value);
+    const notes = exploration
+        ? explorationNotes(exploration.chord, exploration.key, Number(last.value), Number(capo.value), showScale.checked, labels.value)
+        : boardNotes(key, key.chords[chordIndex], Number(last.value), Number(capo.value), showScale.checked, labels.value);
     renderBoard(board, notes, Number(last.value), Number(capo.value), spacing.value, scroll.clientWidth);
 }
 function selectChord(index) {
@@ -85,7 +96,7 @@ async function play(notes) {
         await playback.play(notes);
     }
     catch {
-        audioStatus.textContent = 'Audio is unavailable in this browser.';
+        (exploration ? explorationStatus : audioStatus).textContent = 'Audio is unavailable in this browser.';
     }
 }
 function playMarker(event) {
@@ -99,11 +110,72 @@ function playMarker(event) {
 tonic.addEventListener('change', () => { updateSpellings(); updateKey(); });
 spelling.addEventListener('change', updateKey);
 mode.addEventListener('change', updateKey);
-last.addEventListener('change', () => { updateCapos(); draw(); });
+last.addEventListener('change', () => {
+    if (exploration)
+        last.value = String(Math.max(Number(last.value), exploration.capo ?? 0));
+    updateCapos();
+    draw();
+});
 for (const control of [capo, labels, spacing, showScale])
     control.addEventListener('change', draw);
 element('play').addEventListener('click', () => void play(chordMidi(key.chords[chordIndex])));
 stop.addEventListener('click', playback.stop);
+explorationStop.addEventListener('click', playback.stop);
+element('play-exploration').addEventListener('click', () => {
+    if (exploration)
+        void play(soundingChordMidi(exploration.chord));
+});
+element('return-song').addEventListener('click', () => exploration?.returnToSong());
+export function exploreSongChord(request) {
+    playback.stop();
+    previousBoard ??= { capo: capo.value, last: last.value, scroll: scroll.scrollLeft };
+    exploration = request;
+    explorationPanel.hidden = false;
+    explorationPanel.dataset.occurrence = request.id;
+    element('standalone-harmony').hidden = true;
+    element('bass-legend').hidden = !request.chord.bass;
+    element('exploration-heading').textContent = request.written === request.chord.symbol
+        ? `${request.chord.symbol} sounding chord` : `${request.written} → ${request.chord.symbol}`;
+    element('exploration-context').textContent = [
+        request.key ? keyLabel(request.key) : 'Key unresolved',
+        request.capo === undefined ? 'Capo unspecified' : `Capo ${request.capo}`,
+        'Markers show pitch locations across all strings.',
+    ].join(' · ');
+    const tones = request.chord.tones.map(({ note, interval }) => `${formatNote(note)} · ${interval}`);
+    if (request.chord.bass)
+        tones.push(`${formatNote(request.chord.bass)} · Explicit bass (${request.chord.bassRole})`);
+    element('exploration-tones').replaceChildren(...tones.map((label) => {
+        const item = document.createElement('li');
+        item.textContent = label;
+        return item;
+    }));
+    last.value = String(Math.max(Number(last.value), request.capo ?? 0));
+    updateCapos();
+    capo.value = String(request.capo ?? 0);
+    capo.disabled = true;
+    draw();
+    scroll.scrollLeft = 0;
+}
+export function endSongExploration() {
+    if (!previousBoard)
+        return;
+    playback.stop();
+    exploration = undefined;
+    explorationPanel.hidden = true;
+    delete explorationPanel.dataset.occurrence;
+    for (const id of ['exploration-heading', 'exploration-context', 'exploration-tones', 'exploration-audio-status']) {
+        element(id).replaceChildren();
+    }
+    element('standalone-harmony').hidden = false;
+    element('bass-legend').hidden = true;
+    last.value = previousBoard.last;
+    updateCapos();
+    capo.value = previousBoard.capo;
+    capo.disabled = false;
+    draw();
+    scroll.scrollLeft = previousBoard.scroll;
+    previousBoard = undefined;
+}
 board.addEventListener('click', playMarker);
 board.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' || event.key === ' ') {

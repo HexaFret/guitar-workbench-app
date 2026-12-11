@@ -6,16 +6,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fretboard Lab · Guitar Workbench</title>
   <link rel="stylesheet" href="./lab/styles.css">
+  <link rel="stylesheet" href="./song/styles.css">
   <script type="module" src="./lab/app.js"></script>
+  <script type="module" src="./song/app.js"></script>
 </head>
 <body>
 <main>
+  <nav class="lab-nav" aria-label="Workbench tools">
+    <a id="nav-fretboard" href="#fretboard-lab" aria-current="page">Fretboard Lab</a>
+    <a id="nav-song" href="#song-lab">Song Lab</a>
+  </nav>
+  <div id="fretboard-view">
   <header class="page-header">
-    <div><p class="brand">Guitar Workbench</p><h1>Fretboard Lab</h1></div>
+    <div><p class="brand">Guitar Workbench</p><h1 id="fretboard-heading" tabindex="-1">Fretboard Lab</h1></div>
     <a class="jump" href="#appearance">Appearance</a>
   </header>
 
-  <section class="panel harmony" aria-label="Key and diatonic harmony">
+  <section id="standalone-harmony" class="panel harmony" aria-label="Key and diatonic harmony">
     <div class="harmony-top">
       <div class="fields">
         <label>Sounding tonic <select id="tonic"></select></label>
@@ -30,6 +37,15 @@
       <div class="audio"><button id="play" class="accent" type="button">Play chord tones</button><button id="stop" type="button" disabled>Stop</button></div>
     </div>
     <p id="audio-status" class="status" role="status"></p>
+  </section>
+
+  <section id="song-exploration" class="panel" aria-labelledby="exploration-heading" hidden>
+    <button id="return-song" type="button">Return to Song Lab</button>
+    <h2 id="exploration-heading"></h2>
+    <p id="exploration-context"></p>
+    <ul id="exploration-tones" aria-label="Sounding chord tones"></ul>
+    <div class="audio"><button id="play-exploration" class="accent" type="button">Play sounding chord tones</button><button id="stop-exploration" type="button" disabled>Stop</button></div>
+    <p id="exploration-audio-status" class="status" role="status"></p>
   </section>
 
   <section class="panel board-panel" aria-labelledby="board-heading">
@@ -51,6 +67,7 @@
         <li><span class="swatch root"></span>Chord root</li>
         <li><span class="swatch chord"></span>Other chord tone</li>
         <li><span class="swatch scale"></span>Other scale note</li>
+        <li id="bass-legend" hidden><span class="swatch bass"></span>Explicit bass</li>
       </ul>
       <p id="board-help">Tap or click a marker to hear it. Scroll sideways for more frets.</p>
     </div>
@@ -69,6 +86,61 @@
       <button id="restore" type="button">Restore appearance defaults</button>
     </div>
   </details>
+  </div>
+
+  <section id="song-view" hidden aria-labelledby="song-heading">
+    <header class="page-header song-heading">
+      <div><p class="brand">Guitar Workbench</p><h1 id="song-heading" tabindex="-1">Song Lab</h1></div>
+    </header>
+    <form id="chart-form" class="panel chart-editor">
+      <div class="chart-form-heading">
+        <label for="chart-input">Paste a chart</label>
+        <span>Session only · stays in this browser</span>
+      </div>
+      <textarea id="chart-input" rows="6" autocomplete="off" spellcheck="false" wrap="off" placeholder="Paste an Ultimate Guitar or BandHelper ChordPro chart"></textarea>
+      <div class="chart-actions">
+        <label>Format
+          <select id="chart-format">
+            <option value="auto">Auto detect</option>
+            <option value="ultimate-guitar">Ultimate Guitar plain text</option>
+            <option value="chordpro">BandHelper ChordPro</option>
+          </select>
+        </label>
+        <button class="accent" type="submit">Import chart</button>
+      </div>
+      <p id="chart-status" class="status" role="status"></p>
+    </form>
+
+    <section id="song-harmony" class="panel" aria-labelledby="song-harmony-heading" hidden></section>
+    <section id="harmonic-roadmap" class="panel roadmap" hidden></section>
+
+    <div id="chart-result" class="chart-result" hidden>
+      <section class="panel chart-source-panel" aria-labelledby="chart-source-heading">
+        <header class="chart-card-heading">
+          <h2 id="chart-source-heading">Original chart</h2>
+          <button id="chart-copy" type="button">Copy original</button>
+        </header>
+        <pre id="chart-source" class="chart-source" aria-label="Preserved source" tabindex="0"></pre>
+        <p id="chart-copy-status" class="status" role="status"></p>
+      </section>
+      <div class="chart-details">
+        <section class="panel chart-card" aria-labelledby="chart-sections-heading">
+          <h2 id="chart-sections-heading">Sections and chords</h2>
+          <p id="chart-summary" class="status"></p>
+          <p id="chart-anchor" class="status" role="status"></p>
+          <div id="chart-sections"></div>
+        </section>
+        <section class="panel chart-card" aria-labelledby="chart-directives-heading">
+          <h2 id="chart-directives-heading">Metadata and directives</h2>
+          <ul id="chart-directives" class="chart-list"></ul>
+        </section>
+        <section class="panel chart-card" aria-labelledby="chart-diagnostics-heading">
+          <h2 id="chart-diagnostics-heading">Import diagnostics</h2>
+          <ul id="chart-diagnostics" class="chart-list"></ul>
+        </section>
+      </div>
+    </div>
+  </section>
 </main>
 </body>
 </html>
