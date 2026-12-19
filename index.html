@@ -15,6 +15,14 @@
   <nav class="lab-nav" aria-label="Workbench tools">
     <a id="nav-fretboard" href="#fretboard-lab" aria-current="page">Fretboard Lab</a>
     <a id="nav-song" href="#song-lab">Song Lab</a>
+    <label class="accent-choice">Accent color
+      <select id="app-accent">
+        <option value="gold">Gold</option>
+        <option value="blue">Blue</option>
+        <option value="teal">Teal</option>
+        <option value="violet">Violet</option>
+      </select>
+    </label>
   </nav>
   <div id="fretboard-view">
   <header class="page-header">
@@ -114,15 +122,18 @@
     <section id="song-harmony" class="panel" aria-labelledby="song-harmony-heading" hidden></section>
     <section id="harmonic-roadmap" class="panel roadmap" hidden></section>
 
+    <details id="advanced-harmony" class="panel" hidden><summary>Advanced harmony</summary></details>
+
     <div id="chart-result" class="chart-result" hidden>
-      <section class="panel chart-source-panel" aria-labelledby="chart-source-heading">
+      <details id="chart-original" class="panel chart-source-panel">
+        <summary>View original chart</summary>
         <header class="chart-card-heading">
           <h2 id="chart-source-heading">Original chart</h2>
           <button id="chart-copy" type="button">Copy original</button>
         </header>
         <pre id="chart-source" class="chart-source" aria-label="Preserved source" tabindex="0"></pre>
         <p id="chart-copy-status" class="status" role="status"></p>
-      </section>
+      </details>
       <div class="chart-details">
         <section class="panel chart-card" aria-labelledby="chart-sections-heading">
           <h2 id="chart-sections-heading">Sections and chords</h2>

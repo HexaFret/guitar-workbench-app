@@ -1,7 +1,8 @@
 import { chordGapOffsets } from '../chart/model.js';
 import { applyCorrection, expandGroup } from './groups.js';
-import { canonicalSignature, exactToken } from './signatures.js';
-export const DETECTOR_VERSION = 1;
+import { canonicalSignature, exactToken, legacyWrittenSignature, legacyWrittenTokens, literalSignature, writtenAliasToken } from './signatures.js';
+import { completeTokens, indexedRanges, materializeSectionEvidence, sectionStructure, STRUCTURE_LIMITS } from './structure.js';
+export const DETECTOR_VERSION = 2;
 export const ANALYSIS_EVENT_LIMIT = 4000;
 const VARIATION_CHECK_LIMIT = 120_000;
 const MAX_WINDOW = 16;
@@ -22,7 +23,7 @@ function validateBounds(bounds) {
         throw new Error(`Progression search bounds must be between two and ${MAX_WINDOW} events.`);
     }
 }
-function buildWindows(chart, tokens, bounds) {
+function buildWindows(chart, tokens, bounds, rows) {
     const barriers = chordGapOffsets(chart);
     const breakBefore = [];
     const gapBefore = [];
@@ -39,6 +40,15 @@ function buildWindows(chart, tokens, bounds) {
         breakBefore.push(gap || !prior || prior.sectionId !== event.sectionId);
     }
     const bySignature = new Map();
+    function record(sequence, start) {
+        const signature = canonicalSignature(sequence, chart);
+        let family = bySignature.get(signature);
+        if (!family) {
+            family = { signature, tokens: [...sequence], matches: [] };
+            bySignature.set(signature, family);
+        }
+        family.matches.push({ start, length: sequence.length });
+    }
     for (let start = 0; start < tokens.length; start += 1) {
         const sequence = [];
         for (let end = start; end < Math.min(start + bounds.max, tokens.length); end += 1) {
@@ -48,35 +58,81 @@ function buildWindows(chart, tokens, bounds) {
             sequence.push(token);
             if (sequence.length < bounds.min)
                 continue;
-            const signature = canonicalSignature(sequence, chart.pitchFrame);
-            let family = bySignature.get(signature);
-            if (!family) {
-                family = { signature, tokens: [...sequence], matches: [] };
-                bySignature.set(signature, family);
-            }
-            family.matches.push({ start, length: sequence.length });
+            record(sequence, start);
         }
+    }
+    for (const row of rows) {
+        if (row.length <= bounds.max || row.length > STRUCTURE_LIMITS.span)
+            continue;
+        const sequence = completeTokens(row, tokens, breakBefore);
+        if (sequence)
+            record(sequence, row.start);
     }
     return { windows: [...bySignature.values()], breakBefore, gapBefore };
 }
-function assignFamilies(windows, documentId, previous) {
-    const existing = previous?.documentId === documentId ? previous : undefined;
-    const bySignature = new Map(existing?.bySignature);
-    let next = existing?.next ?? 1;
+function writtenEvidence(chart, matches) {
+    if (chart.pitchFrame !== 'unresolved')
+        return undefined;
+    const byLiteral = new Map();
+    for (const match of matches) {
+        const symbols = chart.chords.slice(match.start, match.start + match.length).map(({ symbol }) => symbol);
+        const signature = literalSignature(symbols, chart.id);
+        const evidence = byLiteral.get(signature);
+        if (evidence)
+            evidence.matches.push(match);
+        else
+            byLiteral.set(signature, { signature, symbols, matches: [match] });
+    }
+    return [...byLiteral.values()];
+}
+function indexLegacyFamilies(chart, registry) {
+    const byNormalized = new Map();
+    if (chart.pitchFrame !== 'unresolved')
+        return byNormalized;
+    for (const [signature, id] of registry?.bySignature ?? []) {
+        const literal = legacyWrittenTokens(signature);
+        if (!literal)
+            continue;
+        const normalized = literal.map(writtenAliasToken);
+        if (normalized.some((token) => token === undefined))
+            continue;
+        const key = canonicalSignature(normalized, chart);
+        const ids = byNormalized.get(key);
+        if (ids)
+            ids.add(id);
+        else
+            byNormalized.set(key, new Set([id]));
+    }
+    return byNormalized;
+}
+function familyId(registry, signature, tokens, literalEvidence, legacyFamilies) {
+    const current = registry.bySignature.get(signature);
+    if (current)
+        return current;
+    const symbols = literalEvidence?.[0]?.symbols;
+    // Upgrade only a literal family with unchanged comparison tokens. Alias collapses get a fresh ID.
+    const legacy = legacyFamilies.get(signature)?.size === 1 && literalEvidence?.length === 1 &&
+        symbols?.every((symbol, i) => symbol === tokens[i])
+        ? registry.bySignature.get(legacyWrittenSignature(symbols)) : undefined;
+    const id = legacy ?? `P${registry.next++}`;
+    registry.bySignature.set(signature, id);
+    return id;
+}
+function assignFamilies(windows, chart, previous) {
+    const existing = previous?.documentId === chart.id ? previous : undefined;
+    const registry = { documentId: chart.id, bySignature: new Map(existing?.bySignature), next: existing?.next ?? 1 };
+    const legacyFamilies = indexLegacyFamilies(chart, existing);
     const families = [];
     const recurring = windows.map((window) => ({ ...window, recurrence: nonoverlapping(window.matches).length }))
         .filter(({ recurrence }) => recurrence >= 2)
         .sort((a, b) => a.matches[0].start - b.matches[0].start ||
         b.tokens.length - a.tokens.length || compareText(a.signature, b.signature));
     for (const { signature, tokens, matches, recurrence } of recurring) {
-        let id = bySignature.get(signature);
-        if (!id) {
-            id = `P${next++}`;
-            bySignature.set(signature, id);
-        }
-        families.push({ id, signature, tokens, matches, recurrence, benefit: (tokens.length - 1) * (recurrence - 1) });
+        const literalEvidence = writtenEvidence(chart, matches);
+        const id = familyId(registry, signature, tokens, literalEvidence, legacyFamilies);
+        families.push({ id, signature, tokens, matches, recurrence, benefit: (tokens.length - 1) * (recurrence - 1), literalEvidence });
     }
-    return { registry: { documentId, bySignature, next }, families };
+    return { registry, families, legacyFamilies };
 }
 function maskedSignature(tokens, index) {
     return JSON.stringify([index, tokens.slice(0, index), tokens.slice(index + 1)]);
@@ -120,11 +176,12 @@ function collectVariations(windows, families) {
     }
     return { proposals, limited: false };
 }
-export function buildRoadmap(chart, { bounds = INITIAL_WINDOW, registry: previous, corrections = [] } = {}) {
+export function buildRoadmap(chart, { bounds = INITIAL_WINDOW, registry: previous, corrections = [], selection = 'compression' } = {}) {
     validateBounds(bounds);
     const tokens = chart.chords.slice(0, ANALYSIS_EVENT_LIMIT).map((event) => exactToken(event, chart.pitchFrame));
-    const { windows, breakBefore, gapBefore } = buildWindows(chart, tokens, bounds);
-    const { registry, families } = assignFamilies(windows, chart.id, previous);
+    const rowRanges = selection === 'evidence' ? indexedRanges(chart).rows : [];
+    const { windows, breakBefore, gapBefore } = buildWindows(chart, tokens, bounds, rowRanges);
+    const { registry, families, legacyFamilies } = assignFamilies(windows, chart, previous);
     const slots = [];
     const occupied = new Uint8Array(chart.chords.length);
     const suppressed = new Uint8Array(chart.chords.length);
@@ -146,14 +203,15 @@ export function buildRoadmap(chart, { bounds = INITIAL_WINDOW, registry: previou
         if (written.some((token) => token === undefined))
             return undefined;
         const supported = written;
-        const signature = canonicalSignature(supported, chart.pitchFrame);
-        let id = registry.bySignature.get(signature);
-        if (!id) {
-            id = `P${registry.next++}`;
-            registry.bySignature.set(signature, id);
-        }
-        if (!automaticSignatures.has(signature) && !confirmedFamilies.has(signature)) {
-            confirmedFamilies.set(signature, { id, signature, tokens: supported, matches: [], recurrence: 0, benefit: 0 });
+        const signature = canonicalSignature(supported, chart);
+        const literalEvidence = writtenEvidence(chart, [{ start: events[0].order, length: events.length }]);
+        const id = familyId(registry, signature, supported, literalEvidence, legacyFamilies);
+        if (!automaticSignatures.has(signature)) {
+            const prior = confirmedFamilies.get(signature);
+            const matches = [...(prior?.literalEvidence?.flatMap((evidence) => evidence.matches) ?? []),
+                ...(literalEvidence?.flatMap((evidence) => evidence.matches) ?? [])];
+            confirmedFamilies.set(signature, { id, signature, tokens: supported, matches: [], recurrence: 0, benefit: 0,
+                literalEvidence: writtenEvidence(chart, matches) });
         }
         return id;
     }
@@ -173,7 +231,8 @@ export function buildRoadmap(chart, { bounds = INITIAL_WINDOW, registry: previou
     for (const correction of corrections) {
         const start = orderById.get(correction.eventIds[0]);
         const length = correction.eventIds.length;
-        if (correction.revisionId !== chart.revision.id || start === undefined || !length ||
+        if (correction.revisionId !== chart.revision.id || (correction.format && correction.format !== chart.format) ||
+            start === undefined || !length ||
             correction.eventIds.some((id, index) => chart.chords[start + index]?.id !== id) ||
             (!correction.crossesSections && chart.chords[start]?.sectionId !== chart.chords[start + length - 1]?.sectionId) ||
             !available({ start, length })) {
@@ -199,15 +258,52 @@ export function buildRoadmap(chart, { bounds = INITIAL_WINDOW, registry: previou
             limits.push('An invalid confirmed group was left ungrouped.');
         }
     }
+    const structural = selection === 'evidence' ? sectionStructure(chart, tokens, breakBefore, available) : undefined;
+    const sections = structural && materializeSectionEvidence(structural, (signature) => {
+        const id = registry.bySignature.get(signature) ?? `S${registry.next++}`;
+        registry.bySignature.set(signature, id);
+        return id;
+    });
+    if (structural?.skipped)
+        limits.push(`${structural.skipped} sections exceeded the analysis span or event limit.`);
+    if (structural?.limited)
+        limits.push('Section variation comparisons stopped at their analysis budget.');
+    if (rowRanges.some(({ length }) => length > STRUCTURE_LIMITS.span)) {
+        limits.push('Some chord rows exceeded the phrase analysis span limit.');
+    }
     const ranked = [...families].sort((a, b) => b.benefit - a.benefit ||
         b.tokens.length - a.tokens.length || a.matches[0].start - b.matches[0].start || compareText(a.signature, b.signature));
+    if (structural && sections) {
+        const rowLengths = new Map(rowRanges.map(({ start, length }) => [start, length]));
+        const aligned = ranked.map((family) => ({
+            family,
+            matches: family.matches.filter(({ start, length }) => rowLengths.get(start) === length && available({ start, length })),
+        })).filter(({ matches }) => matches.length >= 2)
+            .sort((a, b) => b.matches[0].length - a.matches[0].length || b.matches.length - a.matches.length ||
+            a.matches[0].start - b.matches[0].start || compareText(a.family.signature, b.family.signature));
+        for (const { family, matches } of aligned) {
+            const usable = matches.filter(available);
+            if (usable.length >= 2)
+                for (const match of usable)
+                    add(match, 'repeat', { familyId: family.id });
+        }
+        // Preserve intact row candidates within related multi-row sections before using internal repeats.
+        // This is a presentation boundary. It asserts neither exact phrase recurrence nor rhythmic timing.
+        for (const row of rowRanges) {
+            const sectionId = chart.chords[row.start].sectionId;
+            const evidence = sections.get(sectionId);
+            if (evidence?.familyId && row.length < structural.sections.get(sectionId).length &&
+                available(row) && completeTokens(row, tokens, breakBefore))
+                add(row, 'ungrouped', { rowCandidate: true });
+        }
+    }
     for (const family of ranked) {
         const usable = nonoverlapping(family.matches, available);
         if (usable.length >= 2)
             for (const match of usable)
                 add(match, 'repeat', { familyId: family.id });
     }
-    const { proposals, limited } = collectVariations(windows, families);
+    const { proposals, limited } = collectVariations(structural ? windows.filter(({ tokens }) => tokens.length <= bounds.max) : windows, structural ? families.filter(({ tokens }) => tokens.length <= bounds.max) : families);
     proposals.sort((a, b) => b.match.length - a.match.length || a.match.start - b.match.start);
     for (const { match, choices } of proposals) {
         if (available(match))
@@ -257,6 +353,10 @@ export function buildRoadmap(chart, { bounds = INITIAL_WINDOW, registry: previou
         revisionId: chart.revision.id, registry, families: [...ranked, ...confirmedFamilies.values()], slots: annotated, staleCorrections, limits,
         rhythm: chart.timing.length ? 'unassessed' : 'unknown', eventCount: chart.chords.length,
         repeatEvents: slots.reduce((total, slot) => total + (slot.kind === 'repeat' ? slot.events.length : 0), 0),
+        structure: structural && sections ? {
+            sections, transposed: structural.transposed, ranges: structural.sections,
+            candidateCount: structural.candidateCount, comparisons: structural.comparisons,
+        } : undefined,
         confirmedEvents: slots.reduce((total, slot) => total + (slot.kind === 'owner' ? slot.events.length : 0), 0),
     };
 }

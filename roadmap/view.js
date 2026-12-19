@@ -1,6 +1,7 @@
 import { adoptAlternative, buildRoadmap, conflictingOwnerSlots } from './detect.js';
 import { applyCorrection } from './groups.js';
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 5;
+const EVENT_PAGE_SIZE = 32;
 function node(tag, text = '', className) {
     const el = document.createElement(tag);
     el.textContent = text;
@@ -19,16 +20,7 @@ const notices = {
     'possible-transition': 'Possible transition',
     'possible-turnaround': 'Possible turnaround',
 };
-function slotLabel(slot) {
-    if (slot.kind === 'owner')
-        return slot.familyId ? `${slot.familyId} · Confirmed group` : 'Confirmed group';
-    if (slot.familyId)
-        return `${slot.familyId} · Exact repeat`;
-    if (slot.kind === 'variation')
-        return `Possible variation · ${slot.variations.map(({ familyId }) => familyId).join(' / ')}`;
-    return slot.interpretation ? notices[slot.interpretation] : 'Ungrouped';
-}
-export function createRoadmapView(host, { onMode, onSource, lineOf, relationshipOf, renderChord }) {
+export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, relationshipOf, renderChord }) {
     const chooser = node('select');
     chooser.add(new Option('Learn', 'learn'));
     chooser.add(new Option('Recognize', 'recognize'));
@@ -44,15 +36,20 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
     const warning = node('p', '', 'roadmap-warning');
     warning.setAttribute('role', 'status');
     const vocabulary = node('div', '', 'roadmap-vocabulary');
-    const layout = node('div', '', 'roadmap-layout');
+    const reference = node('details');
+    const inspections = node('div', '', 'section-inspections');
+    reference.append(node('summary', 'Section details and map counts'), overview, inspections);
+    const context = node('p', '', 'roadmap-context');
     const timeline = node('div', '', 'roadmap-timeline');
+    timeline.tabIndex = 0;
+    timeline.setAttribute('role', 'region');
+    timeline.setAttribute('aria-label', 'Phrase map in song order');
     const detail = node('section', '', 'roadmap-detail');
     detail.setAttribute('aria-label', 'Selected occurrence');
-    layout.append(timeline, detail);
     const alternatives = node('details', '', 'roadmap-alternatives');
     const alternativeBody = node('div');
-    alternatives.append(node('summary', 'Alternative exact groupings'), alternativeBody);
-    host.append(header, overview, warning, vocabulary, layout, alternatives);
+    alternatives.append(node('summary', 'Roadmap diagnostics'), node('h3', 'Alternative exact groupings'), node('p', 'These exact chord-sequence matches can start mid-phrase or cross a phrase boundary. In written-chord mode they compare the chords as written.'), alternativeBody);
+    host.append(header, context, warning, timeline, vocabulary, detail, reference, alternatives);
     let chart;
     let roadmap;
     let registry;
@@ -61,20 +58,73 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
     let selected;
     let revealed = false;
     let alternatePage = 0;
+    let eventPage = 0;
     let correctionError = '';
+    const sectionFamilies = new Map();
+    const familyOrder = new Map();
+    function familyTone(id) {
+        return String(familyOrder.get(id) % 7);
+    }
+    function familyLabel(id) {
+        let index = familyOrder.get(id);
+        if (index === undefined) {
+            index = familyOrder.size;
+            familyOrder.set(id, index);
+        }
+        let label = '';
+        for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+            label = String.fromCharCode(65 + (n - 1) % 26) + label;
+        }
+        return label;
+    }
+    function slotLabel(slot) {
+        if (slot.kind === 'owner')
+            return slot.familyId ? `${familyLabel(slot.familyId)} · Confirmed group` : 'Confirmed group';
+        if (slot.familyId)
+            return `${familyLabel(slot.familyId)} · Exact repeat`;
+        if (slot.kind === 'variation')
+            return `Possible variation · ${slot.variations.map(({ familyId }) => familyLabel(familyId)).join(' / ')}`;
+        return slot.interpretation ? notices[slot.interpretation] : slot.rowCandidate ? 'Row-aligned phrase candidate' : 'Ungrouped';
+    }
+    const expanded = new Set();
+    let inspectedSection;
     let inspected;
     function describe(events, names = mode === 'learn') {
-        const relationships = events.map(relationshipOf).join(' · ');
-        return names ? `${sequence(events)} | ${relationships}` : relationships;
+        const preview = events.slice(0, EVENT_PAGE_SIZE);
+        const suffix = events.length > preview.length ? ' …' : '';
+        if (!hasKey() || chart.pitchFrame === 'unresolved')
+            return names ? sequence(preview) + suffix : '';
+        const relationships = preview.map(relationshipOf).join(' · ') + suffix;
+        return names ? `${sequence(preview)}${suffix} | ${relationships}` : relationships;
     }
     function appendChordDetails(events) {
         const list = node('ul', '', 'roadmap-chord-details');
-        for (const event of events) {
+        const lastPage = Math.max(0, Math.ceil(events.length / EVENT_PAGE_SIZE) - 1);
+        eventPage = Math.min(lastPage, eventPage);
+        const start = eventPage * EVENT_PAGE_SIZE;
+        const page = events.slice(start, start + EVENT_PAGE_SIZE);
+        for (const event of page) {
             const item = node('li');
             item.append(renderChord(event));
             list.append(item);
         }
         detail.append(list);
+        if (lastPage) {
+            const nav = node('div', '', 'roadmap-event-pages');
+            nav.append(node('p', `Events ${start + 1}–${start + page.length} of ${events.length}`));
+            for (const [label, offset] of [['Previous events', -1], ['Next events', 1]]) {
+                const control = button(label, () => {
+                    eventPage += offset;
+                    renderDetail();
+                    const buttons = [...detail.querySelectorAll('.roadmap-event-pages button')];
+                    (buttons.find((item) => item.textContent === label && !item.disabled) ??
+                        buttons.find((item) => !item.disabled))?.focus();
+                });
+                control.disabled = offset === -1 ? eventPage === 0 : eventPage === lastPage;
+                nav.append(control);
+            }
+            detail.append(nav);
+        }
     }
     function appendReveal(label) {
         detail.append(button(revealed ? `Conceal ${label}` : `Reveal ${label}`, () => {
@@ -88,7 +138,9 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
     }
     function select(events) {
         selected = events[0]?.id;
+        eventPage = 0;
         inspected = undefined;
+        inspectedSection = undefined;
         revealed = false;
         correctionError = '';
         renderTimeline();
@@ -108,13 +160,14 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
                 byFamily.set(slot.familyId, [slot]);
         }
         const list = node('ul');
-        for (const [id, occurrences] of [...byFamily].sort(([a], [b]) => Number(a.slice(1)) - Number(b.slice(1)))) {
+        for (const [id, occurrences] of byFamily) {
             const confirmed = occurrences.filter(({ provenance }) => provenance === 'owner').length;
             const count = occurrences.length;
             const example = occurrences[0];
             const li = node('li');
+            li.dataset.tone = familyTone(id);
             const countLabel = count === 1 ? '1 occurrence' : `${count} occurrences`;
-            li.append(button(`${id} · ${countLabel}${confirmed ? ` · ${confirmed} confirmed` : ''}`, () => select(example.events), 'roadmap-family'));
+            li.append(button(`${familyLabel(id)} · ${countLabel}${confirmed ? ` · ${confirmed} confirmed` : ''}`, () => select(example.events), 'roadmap-family'));
             if (mode !== 'recall')
                 li.append(node('span', describe(example.events), 'roadmap-sequence'));
             list.append(li);
@@ -124,9 +177,12 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
             vocabulary.append(node('p', 'No progression selected for the primary roadmap.'));
     }
     function renderTimeline() {
+        const scrollLeft = timeline.scrollLeft;
         timeline.replaceChildren();
+        inspections.replaceChildren();
         const sections = new Map(chart.sections.map((section, index) => [section.id, {
-                panel: node('div', '', 'roadmap-section'),
+                strip: node('div', '', 'phrase-strip'),
+                panel: node('div'),
                 heading: node('h3', mode === 'learn' ? section.label ?? 'Unlabeled section' : `Section ${index + 1}`),
                 named: section.heading !== undefined,
             }]));
@@ -140,6 +196,18 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
                 run.push(roadmap.slots[next]);
                 next += 1;
             }
+            const strip = sections.get(slot.sectionId).strip;
+            const compact = slot.kind === 'repeat' && slot.familyId ? familyLabel(slot.familyId) : slotLabel(slot);
+            const tile = button(compact + (run.length > 1 ? ` ×${run.length}` : ''), () => select(slot.events), 'phrase-tile');
+            tile.title = slotLabel(slot);
+            tile.setAttribute('aria-pressed', String(!inspectedSection && !inspected &&
+                run.some(group => group.events.some(event => event.id === selected))));
+            if (slot.familyId) {
+                tile.dataset.tone = familyTone(slot.familyId);
+            }
+            if (slot.kind === 'variation' || slot.interpretation)
+                tile.classList.add('phrase-exception');
+            strip.append(tile);
             const card = node('div', '', 'roadmap-slot');
             card.append(node('strong', slotLabel(slot) + (run.length > 1 ? ` ×${run.length}` : '')));
             if (mode !== 'recall') {
@@ -155,16 +223,74 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
             card.append(actions);
             sections.get(slot.sectionId).panel.append(card);
             for (const sectionId of slot.sectionIds.slice(1)) {
-                sections.get(sectionId).panel.append(button(slot.familyId ? `Continue ${slot.familyId} · Confirmed group` : 'Continue confirmed group', () => select(slot.events), 'roadmap-continuation'));
+                sections.get(sectionId).strip.append(button(slot.familyId ? `Continue ${familyLabel(slot.familyId)} · Confirmed group` : 'Continue confirmed group', () => select(slot.events), 'roadmap-continuation'));
             }
             index = next;
         }
-        for (const { panel, heading, named } of sections.values()) {
-            if (named || panel.childElementCount) {
-                panel.prepend(heading);
-                timeline.append(panel);
+        for (const [id, { strip, panel, heading, named }] of sections) {
+            if (!named && !strip.childElementCount)
+                continue;
+            const evidence = roadmap.structure?.sections.get(id);
+            const transposed = roadmap.structure?.transposed.get(id);
+            const range = roadmap.structure?.ranges.get(id);
+            const section = node('section', '', 'roadmap-section');
+            if (sections.size === 1 && !named) {
+                section.classList.add('roadmap-whole-chart');
+                section.setAttribute('aria-label', 'Whole chart');
             }
+            else
+                section.append(heading);
+            if (strip.childElementCount) {
+                section.append(strip);
+                timeline.append(section);
+            }
+            const controls = node('div', '', 'section-inspection');
+            const sectionName = heading.textContent;
+            controls.setAttribute('role', 'group');
+            controls.setAttribute('aria-label', sectionName);
+            controls.append(node('strong', sectionName));
+            if (evidence || transposed) {
+                const label = evidence?.familyId
+                    ? `Section family ${sectionFamilies.get(evidence.familyId)} · ${evidence.kind === 'exact' ? 'Exact section repeat' : evidence.kind === 'variant' ? 'Section variant' : 'Section reference'}`
+                    : evidence?.kind === 'ambiguous' ? 'Competing section interpretations' : 'Transposed section match';
+                const inspect = button(label, () => {
+                    inspected = undefined;
+                    inspectedSection = id;
+                    eventPage = 0;
+                    selected = range ? chart.chords[range.start]?.id : undefined;
+                    revealed = false;
+                    renderTimeline();
+                    renderDetail();
+                    detail.querySelector('h3')?.focus();
+                });
+                inspect.setAttribute('aria-pressed', String(inspectedSection === id));
+                controls.append(inspect);
+                if (mode !== 'recall' && evidence?.kind === 'variant') {
+                    const labels = { insert: 'Insertion', omit: 'Omission', substitute: 'Substitution' };
+                    const cues = [...new Set((evidence.edits ?? []).map(edit => labels[edit.kind]))];
+                    if (evidence.possibleTurnaround)
+                        cues.push('Possible turnaround');
+                    controls.append(node('span', cues.join(' · '), 'section-exceptions'));
+                }
+            }
+            if (panel.childElementCount) {
+                const phrases = node('details', '', 'roadmap-phrases');
+                const count = panel.childElementCount;
+                phrases.open = expanded.has(id);
+                const summary = node('summary', `${count} ${count === 1 ? 'phrase group' : 'phrase groups'}`);
+                phrases.append(summary, panel);
+                summary.addEventListener('click', () => {
+                    if (phrases.open)
+                        expanded.delete(id);
+                    else
+                        expanded.add(id);
+                });
+                controls.append(phrases);
+            }
+            if (controls.childElementCount > 1)
+                inspections.append(controls);
         }
+        timeline.scrollLeft = scrollLeft;
         if (!roadmap.slots.length)
             timeline.append(node('p', 'No chord events to show.'));
     }
@@ -222,7 +348,7 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
                     group([...events, next.events[0]]), group(next.events.slice(1)),
                 ], confirm.checked)));
         }
-        if (slot.kind !== 'ungrouped') {
+        if (slot.kind !== 'ungrouped' || slot.rowCandidate) {
             actions.append(button('Dismiss grouping', () => changeBoundaries([{ kind: 'dismiss', events }], confirm.checked)));
         }
         controls.append(confirmLabel, actions);
@@ -231,8 +357,101 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
         controls.append(error);
         return controls;
     }
+    function renderSection(id) {
+        const evidence = roadmap.structure?.sections.get(id);
+        const transposed = roadmap.structure?.transposed.get(id);
+        const range = roadmap.structure?.ranges.get(id);
+        if (!range)
+            return;
+        const events = chart.chords.slice(range.start, range.start + range.length);
+        function labelFor(sectionId) {
+            const index = chart.sections.findIndex(({ id }) => id === sectionId);
+            return mode === 'learn' ? chart.sections[index]?.label ?? `Section ${index + 1}` : `Section ${index + 1}`;
+        }
+        const title = node('h3', `${evidence?.familyId ? `Section family ${sectionFamilies.get(evidence.familyId)} · ` : ''}${labelFor(id)}`);
+        title.tabIndex = -1;
+        detail.append(title);
+        if (evidence?.kind === 'exact' && evidence.reference) {
+            detail.append(node('p', `Exact ordered chord match with ${labelFor(evidence.reference)}.`));
+        }
+        if (transposed)
+            detail.append(node('p', `Transposition-equivalent sequence with ${labelFor(transposed)}. Rhythm is separate.`));
+        if (evidence?.kind === 'reference')
+            detail.append(node('p', 'Reference section for this family.'));
+        if (evidence?.kind === 'ambiguous') {
+            detail.append(node('p', `Ambiguous alignment. Possible references: ${evidence.alternatives?.map(labelFor).join(', ')}.`));
+        }
+        if (evidence?.kind === 'variant' && evidence.reference) {
+            detail.append(node('p', `Sequence variant of ${labelFor(evidence.reference)}.`));
+            if (evidence.possibleTurnaround)
+                detail.append(node('p', 'Possible turnaround at the end of this section.'));
+            if (mode !== 'recall' || revealed) {
+                const names = mode === 'learn' || revealed;
+                const list = node('ul');
+                for (const edit of evidence.edits ?? []) {
+                    const annotate = (event) => `${names ? event.symbol : relationshipOf(event)} (line ${lineOf(event)})`;
+                    const label = edit.kind === 'insert' ? `Insertion: ${annotate(edit.actual)}`
+                        : edit.kind === 'omit' ? `Omission: ${annotate(edit.reference)} after ${edit.actualOffset} section events`
+                            : `Substitution: ${annotate(edit.reference)} → ${annotate(edit.actual)}`;
+                    const item = node('li', label);
+                    const target = edit.actual ?? events[Math.min(edit.actualOffset, events.length - 1)];
+                    if (mode === 'learn') {
+                        item.append(' ', button(edit.actual ? 'Show changed chord' : 'Show omission boundary', () => onSource([target])));
+                        if (edit.reference)
+                            item.append(' ', button('Show reference chord', () => onSource([edit.reference])));
+                    }
+                    list.append(item);
+                }
+                detail.append(list);
+            }
+        }
+        if (mode !== 'learn')
+            appendReveal('section');
+        if (mode === 'learn')
+            detail.append(button('Show section chords', () => onSource(events)));
+        if (revealed)
+            appendChordDetails(events);
+    }
+    function appendCloseAlternatives(slot) {
+        if (slot.kind === 'owner' || slot.events.length < 2)
+            return;
+        const start = slot.events[0].order;
+        const end = start + slot.events.length;
+        const choices = [];
+        for (const { id, matches } of roadmap.families) {
+            for (const match of matches) {
+                const last = match.start + match.length;
+                if (match.start >= end)
+                    break;
+                if (last <= start || (match.start === start && last === end && id === slot.familyId))
+                    continue;
+                const agreement = (Math.min(end, last) - Math.max(start, match.start)) /
+                    (Math.max(end, last) - Math.min(start, match.start));
+                if (agreement < 0.75)
+                    continue;
+                choices.push({ familyId: id, match, agreement });
+            }
+        }
+        if (!choices.length)
+            return;
+        choices.sort((a, b) => b.agreement - a.agreement || a.match.start - b.match.start ||
+            b.match.length - a.match.length || Number(a.familyId.slice(1)) - Number(b.familyId.slice(1)));
+        const near = node('details', '', 'roadmap-close-alternatives');
+        near.append(node('summary', 'Close boundary alternatives'));
+        for (const { familyId, match } of choices.slice(0, 3)) {
+            const first = chart.chords[match.start];
+            const last = chart.chords[match.start + match.length - 1];
+            near.append(button(`${familyLabel(familyId)} · Lines ${lineOf(first)}–${lineOf(last)} · ${match.length} events`, () => inspectAlternative(familyId, match)));
+        }
+        detail.append(near);
+    }
     function renderDetail() {
         detail.replaceChildren();
+        detail.hidden = !selected && !inspected && !inspectedSection;
+        if (inspectedSection) {
+            renderSection(inspectedSection);
+            return;
+        }
         if (inspected) {
             renderCandidate(inspected.familyId, inspected.match);
             return;
@@ -251,7 +470,7 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
             detail.append(node('p', describe(events, mode === 'learn' || revealed), 'roadmap-sequence'));
             for (const variation of slot.variations ?? []) {
                 const expected = mode === 'learn' || revealed ? variation.original.symbol : relationshipOf(variation.original);
-                detail.append(node('p', `${variation.familyId}: event ${variation.differingIndex + 1} is ${expected}.`));
+                detail.append(node('p', `${familyLabel(variation.familyId)}: event ${variation.differingIndex + 1} is ${expected}.`));
             }
         }
         if (mode !== 'learn')
@@ -259,14 +478,27 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
         if (mode === 'learn')
             detail.append(button('Show chart source', () => onSource(events)));
         if (mode === 'learn' || revealed) {
-            if (mode !== 'learn') {
-                const lines = node('ul');
-                for (const event of events)
-                    lines.append(node('li', `Line ${lineOf(event)} · ${event.symbol}`));
-                detail.append(lines);
+            const tiles = node('div', '', 'chord-strip');
+            if (slot.familyId)
+                tiles.dataset.tone = familyTone(slot.familyId);
+            for (const event of events.slice(eventPage * EVENT_PAGE_SIZE, (eventPage + 1) * EVENT_PAGE_SIZE)) {
+                const chord = mode === 'learn' ? button(event.symbol, () => onSource([event])) : node('span', event.symbol);
+                if (mode === 'learn')
+                    chord.setAttribute('aria-label', `${event.symbol}, show source line ${lineOf(event)}`);
+                const durations = chart.timing.filter(entry => entry.target.kind === 'chord' &&
+                    entry.target.id === event.id && entry.duration !== undefined);
+                for (const entry of durations) {
+                    const duration = `${entry.duration} ${entry.unit} (${entry.provenance})`;
+                    chord.append(node('small', duration));
+                    if (mode === 'learn')
+                        chord.setAttribute('aria-label', `${chord.getAttribute('aria-label')}, ${duration}`);
+                }
+                tiles.append(chord);
             }
+            detail.insertBefore(tiles, title.nextSibling);
             appendChordDetails(events);
         }
+        appendCloseAlternatives(slot);
         detail.append(renderCorrections(slot));
     }
     function renderAlternatives() {
@@ -305,9 +537,11 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
         }
     }
     function familyTitle(family) {
-        return `${family.id} · ${family.recurrence} nonoverlapping · ${family.matches.length} matches`;
+        return `${familyLabel(family.id)} · ${family.recurrence} nonoverlapping · ${family.matches.length} matches`;
     }
     function inspectAlternative(familyId, match) {
+        inspectedSection = undefined;
+        eventPage = 0;
         inspected = { familyId, match };
         selected = chart.chords[match.start]?.id;
         revealed = false;
@@ -318,7 +552,7 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
     }
     function renderCandidate(familyId, match) {
         const events = chart.chords.slice(match.start, match.start + match.length);
-        const title = node('h3', `Automatic candidate ${familyId}`);
+        const title = node('h3', `Automatic candidate ${familyLabel(familyId)}`);
         title.tabIndex = -1;
         detail.append(title, node('p', `Lines ${lineOf(events[0])}–${lineOf(events.at(-1))} · ${events.length} events`));
         if (mode !== 'recall' || revealed)
@@ -363,9 +597,14 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
     }
     function render() {
         const frame = chart.pitchFrame === 'unresolved' ? 'Written matches within this chart' : `Exact matches · ${chart.pitchFrame} frame`;
+        const contextNote = chart.pitchFrame === 'unresolved' ? 'Comparing chords as written. ' :
+            !hasKey() ? 'No key selected or suggested. ' : '';
+        context.textContent = contextNote + 'Phrase map shows event order; spacing is schematic.';
         overview.textContent = `${frame} · Rhythm ${roadmap.rhythm} · ${roadmap.eventCount} chord events · ${roadmap.slots.length} roadmap slots · ${roadmap.repeatEvents} events in exact repeats` +
             (roadmap.confirmedEvents ? ` · ${roadmap.confirmedEvents} events in confirmed groups` : '');
         warning.textContent = [...roadmap.limits,
+            ...(roadmap.families.some(({ literalEvidence }) => (literalEvidence?.length ?? 0) > 1)
+                ? ['Equivalent written modifiers match within this chart. Original symbols remain in each occurrence.'] : []),
             ...(roadmap.staleCorrections.length ? [`${roadmap.staleCorrections.length} stale corrections from an earlier source revision or invalid reference are inactive.`] : []),
         ].join(' ');
         renderVocabulary();
@@ -374,9 +613,24 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
         renderAlternatives();
     }
     function refresh() {
-        roadmap = buildRoadmap(chart, { registry, corrections });
+        roadmap = buildRoadmap(chart, { registry, corrections, selection: 'evidence' });
         registry = roadmap.registry;
-        selected = selectedSlot() ? selected : roadmap.slots[0]?.events[0]?.id;
+        sectionFamilies.clear();
+        for (const section of chart.sections) {
+            const id = roadmap.structure?.sections.get(section.id)?.familyId;
+            if (id && !sectionFamilies.has(id))
+                sectionFamilies.set(id, sectionFamilies.size + 1);
+        }
+        familyOrder.clear();
+        for (const slot of roadmap.slots) {
+            if (slot.familyId)
+                familyLabel(slot.familyId);
+            for (const variation of slot.variations ?? [])
+                familyLabel(variation.familyId);
+        }
+        for (const family of roadmap.families)
+            familyLabel(family.id);
+        selected = selectedSlot() ? selected : undefined;
         render();
     }
     chooser.addEventListener('change', () => {
@@ -392,9 +646,18 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, relationship
     return {
         refreshPresentation() { render(); },
         load(next) {
+            if (chart?.revision.id !== next.revision.id || chart.format !== next.format) {
+                timeline.scrollLeft = 0;
+                selected = undefined;
+                reference.open = false;
+                alternatives.open = false;
+                expanded.clear();
+                inspectedSection = undefined;
+            }
             chart = next;
             inspected = undefined;
             alternatePage = 0;
+            eventPage = 0;
             revealed = false;
             correctionError = '';
             host.hidden = false;

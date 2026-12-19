@@ -57,12 +57,12 @@ export function applyCorrection(chart, previous, ranges, confirmedCrossing = fal
             covered.add(event.id);
         return {
             id: `${chart.revision.id}:owner:${events[0].order}:${events.at(-1).order}`,
-            revisionId: chart.revision.id, kind, eventIds: events.map((event) => event.id),
+            revisionId: chart.revision.id, format: chart.format, kind, eventIds: events.map((event) => event.id),
             crossesSections: crosses, provenance: 'owner',
         };
     });
     const retained = previous.flatMap((entry) => {
-        if (entry.revisionId !== chart.revision.id || !entry.eventIds.some((id) => covered.has(id)))
+        if (entry.revisionId !== chart.revision.id || (entry.format && entry.format !== chart.format) || !entry.eventIds.some((id) => covered.has(id)))
             return [entry];
         const runs = [];
         let run = [];

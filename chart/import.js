@@ -1,3 +1,4 @@
+import { classifyChordNotation } from '../theory/chords.js';
 import { CHART_PARSER_VERSION, CHART_SCHEMA_VERSION, freezeChartData, makeRevision, sourceText, } from './model.js';
 import { chordProComments, chordProMetadata, directiveLine, hashComment, headingLabel, looksLikeChord, plainMetadataFields, repeatLine, repeatNames, sectionDirective, writtenChord, } from './syntax.js';
 function detectedFormat(lines) {
@@ -88,16 +89,20 @@ export function importChart(text, { format: formatChoice = 'auto', previous } = 
     function addChord(line, symbol, index, lyricAnchor, ambiguous = false) {
         const source = span(line, index, index + symbol.length);
         const prefix = sourceText(revision, span(line, 0, index));
-        const written = ambiguous ? undefined : writtenChord(symbol);
+        const notation = ambiguous ? undefined : classifyChordNotation(symbol);
+        const interpretation = notation?.kind === 'supported'
+            ? { status: 'recognized', written: notation.written }
+            : notation?.kind === 'notation-only' ? { status: 'notation-only', written: notation.written }
+                : { status: ambiguous ? 'ambiguous' : 'unsupported' };
         const occurrence = {
             id: `${revision.id}:chord:${source.start}`, sectionId: activeSection.id, order: chords.length,
             source, lineId: line.id, displayColumn: asciiColumns(prefix) ? prefix.length : null, symbol,
-            interpretation: written ? { status: 'recognized', written } : { status: ambiguous ? 'ambiguous' : 'unsupported' },
+            interpretation,
             lyricAnchor,
         };
         chords.push(occurrence);
         activeSection.chords.push(occurrence.id);
-        if (!written) {
+        if (interpretation.status !== 'recognized') {
             diagnostic(ambiguous ? 'ambiguous-token' : 'unsupported-chord', ambiguous ? 'Unresolved chord token remains literal.' : 'Unsupported chord suffix or spelling is preserved.', source);
         }
     }
@@ -140,12 +145,23 @@ export function importChart(text, { format: formatChoice = 'auto', previous } = 
         lyrics.push({ lineId: line.id, text: fragments.map((fragment) => sourceText(revision, fragment)).join(''), fragments });
     }
     const rows = format === 'ultimate-guitar' ? lines.map(plainRow) : [];
+    // Unmarked UG headings need a following chord row. Other standalone words remain lyrics.
+    const headers = lines.map((line, index) => {
+        const marked = headingLabel(line, format);
+        if (marked || format !== 'ultimate-guitar')
+            return marked;
+        const next = lines[index + 1]?.trim() === '' ? index + 2 : index + 1;
+        const label = line.trim();
+        if (rows[next]?.chordRow && /^(?:intro|verse|pre[ -]?chorus|chorus|bridge|solo|outro)(?:[ \t]+[1-9]\d*)?$/iu.test(label))
+            return label;
+        return undefined;
+    });
     if (formatChoice === 'auto' && detection.ambiguousLine >= 0) {
         diagnostic('format-ambiguous', 'Mixed format clues. Check the detected format or select one manually.', revision.lines[detection.ambiguousLine].content);
     }
     for (const [index, line] of revision.lines.entries()) {
         const value = lines[index];
-        const header = headingLabel(value, format);
+        const header = headers[index];
         const markup = directiveLine.exec(value);
         const metadata = format === 'ultimate-guitar' ? plainMetadataFields(value) : [];
         const name = markup?.[1]?.toLowerCase();
@@ -205,7 +221,7 @@ export function importChart(text, { format: formatChoice = 'auto', previous } = 
             const next = lines[index + 1];
             const nextLine = revision.lines[index + 1];
             const paired = nextLine && next?.trim() && !rows[index + 1].chordRow
-                && !headingLabel(next, format) && plainMetadataFields(next).length === 0 && !directiveLine.test(next) && !repeatLine.test(next);
+                && !headers[index + 1] && plainMetadataFields(next).length === 0 && !directiveLine.test(next) && !repeatLine.test(next);
             for (const { symbol, index: column } of row.tokens) {
                 const tokenSpan = span(line, column, column + symbol.length);
                 if (rowRepeat.test(symbol)) {

@@ -42,10 +42,10 @@ function updateHarmony(frameChanged) {
     }
     harmony.render(interpretation, rankings);
     const sectionCount = chart.sections.filter(({ label, chords }) => label !== null || chords.length > 0).length;
-    const frameLabel = interpretation.projection.pitchFrame === 'unresolved' ? 'Pitch frame unresolved' : 'Sounding pitch frame';
+    const frameLabel = interpretation.projection.pitchFrame === 'unresolved' ? 'Comparing chords as written' : 'Comparing sounding chords';
     element('chart-summary').textContent = `${sectionCount} sections · ${chart.chords.length} chord occurrences · ${frameLabel}`;
 }
-const harmony = createHarmonyView(element('song-harmony'), updateHarmony, lineOf, (spans) => {
+const harmony = createHarmonyView(element('song-harmony'), element('advanced-harmony'), updateHarmony, lineOf, (spans) => {
     if (chart)
         openSource(chart, spans);
 });
@@ -70,6 +70,7 @@ const roadmap = createRoadmapView(element('harmonic-roadmap'), {
     },
     onSource,
     lineOf,
+    hasKey: () => Boolean(activeKey()),
     relationshipOf(event) {
         return relationship(interpretation.byId.get(event.id)?.chord, activeKey(), harmony.style());
     },
@@ -154,6 +155,7 @@ function renderSource(result, selected = []) {
     return target;
 }
 function openSource(result, spans) {
+    element('chart-original').open = true;
     const target = renderSource(result, spans);
     target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     target?.focus({ preventScroll: true });
@@ -211,7 +213,7 @@ function renderChart(result) {
             const chord = chordById.get(id);
             const item = document.createElement('li');
             const label = chord.interpretation.status === 'recognized' ? chord.symbol
-                : `${chord.symbol} · ${chord.interpretation.status}`;
+                : `${chord.symbol} · ${chord.interpretation.status === 'notation-only' ? 'unsupported formula' : chord.interpretation.status}`;
             item.append(sourceButton(label, chord.source, result, () => {
                 const anchor = chord.lyricAnchor;
                 if (anchor.kind === 'lyric') {
@@ -239,6 +241,7 @@ function renderChart(result) {
         .map(({ raw, source }) => ({ label: raw, source })), 'No metadata or directives.');
     renderList('chart-diagnostics', result.diagnostics.map(({ message, source }) => ({ label: message, source })), 'No import diagnostics.');
     copyStatus.textContent = '';
+    element('chart-original').open = false;
     element('chart-result').hidden = false;
 }
 element('chart-form').addEventListener('submit', (event) => {

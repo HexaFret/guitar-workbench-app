@@ -14,8 +14,9 @@ export const chordVocabulary = [
     definition(['aug', '+'], 'augmented', augmented),
     definition(['sus2'], 'suspended', [[1, 0], [2, 2], [5, 7]]),
     definition(['sus4', 'sus'], 'suspended', [[1, 0], [4, 5], [5, 7]]),
+    definition(['7sus4', '7sus'], 'suspended', [[1, 0], [4, 5], [5, 7], [7, 10]]),
     definition(['7'], 'major', [...major, [7, 10]]),
-    definition(['maj7', 'M7', 'Δ7'], 'major', [...major, [7, 11]]),
+    definition(['maj7', 'M7', 'Δ7', '7M'], 'major', [...major, [7, 11]]),
     definition(['m7', 'min7'], 'minor', [...minor, [7, 10]]),
     definition(['m7b5', 'm7♭5', 'ø7', 'ø'], 'diminished', [...diminished, [7, 10]]),
     definition(['dim7', '°7'], 'diminished', [...diminished, [7, 9]]),
@@ -32,9 +33,23 @@ const rootPattern = '[A-G](?:#{1,2}|b{1,2}|♯{1,2}|♭{1,2}|𝄪|𝄫)?';
 function symbolPattern(root) {
     return new RegExp(`^(${root})([^/]*)(?:/(${root}))?$`, 'u');
 }
-export const writtenSymbolPattern = symbolPattern(rootPattern);
+const writtenSymbolPattern = symbolPattern(rootPattern);
 // Derived sounding roots and basses can require more than two repeated ASCII accidentals.
 const interpretationPattern = symbolPattern('[A-G](?:#+|b+|♯+|♭+|𝄪|𝄫)?');
+// These established chart spellings have no complete formula in the current vocabulary.
+const notationOnly = new Set(['5', 'mMaj7', 'aug7', '+7', '7#5', '7b5', '7b9', '7#9', '11', 'm11', '13', 'm13']);
+export function classifyChordNotation(symbol, frame = 'written') {
+    const pattern = frame === 'written' ? writtenSymbolPattern : interpretationPattern;
+    const match = pattern.exec(symbol);
+    if (!match || match[0] !== symbol || /\s/u.test(symbol))
+        return { kind: 'invalid' };
+    const suffix = match[2];
+    const written = { root: match[1], suffix, ...(match[3] ? { bass: match[3] } : {}) };
+    const definition = byAlias.get(suffix);
+    if (definition)
+        return { kind: 'supported', written, canonicalSuffix: definition.aliases[0] };
+    return notationOnly.has(suffix) ? { kind: 'notation-only', written } : { kind: 'unclassified', written };
+}
 export function musicalNote(name) {
     return parseNote(name.replaceAll('♯', '#').replaceAll('♭', 'b').replaceAll('𝄪', '##').replaceAll('𝄫', 'bb'));
 }
@@ -53,13 +68,13 @@ function buildChord(original, symbol, root, modifier, bass) {
     };
 }
 export function interpretChord(symbol) {
-    const match = interpretationPattern.exec(symbol);
-    if (!match || match[0] !== symbol)
+    const notation = classifyChordNotation(symbol, 'derived');
+    if (notation.kind === 'invalid')
         return { status: 'unsupported', original: symbol };
-    const root = musicalNote(match[1]);
-    const modifier = match[2];
-    const bass = match[3] ? musicalNote(match[3]) : undefined;
-    return byAlias.has(modifier) ? buildChord(symbol, symbol, root, modifier, bass)
+    const { root: rootName, suffix: modifier, bass: bassName } = notation.written;
+    const root = musicalNote(rootName);
+    const bass = bassName ? musicalNote(bassName) : undefined;
+    return notation.kind === 'supported' ? buildChord(symbol, symbol, root, modifier, bass)
         : { status: 'unsupported', original: symbol, root, modifier, ...(bass ? { bass } : {}) };
 }
 // One fixed upward spelled interval for each capo offset; use the same interval for root and bass.

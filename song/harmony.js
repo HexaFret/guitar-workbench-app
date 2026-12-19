@@ -26,7 +26,7 @@ export function interpretChart(chart, settings) {
         if (written.status === 'unsupported' || status !== 'recognized') {
             // For parser-unsupported tokens, require a musical modifier cue in addition to a valid note.
             const musicalModifier = /^(?:[0-9(+°øΔ-]|maj|min|dim|aug|sus|add|m[0-9(])/u;
-            if (!resolvedFrame || !written.root || (status !== 'recognized' && !musicalModifier.test(written.modifier ?? ''))) {
+            if (!resolvedFrame || !written.root || (status !== 'notation-only' && status !== 'recognized' && !musicalModifier.test(written.modifier ?? ''))) {
                 return { event, reason: 'Unsupported chord symbol' };
             }
             const root = settings.notation === 'shape' ? capoNote(written.root, capo) : written.root;

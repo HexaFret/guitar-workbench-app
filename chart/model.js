@@ -1,5 +1,5 @@
 export const CHART_SCHEMA_VERSION = 1;
-export const CHART_PARSER_VERSION = 2;
+export const CHART_PARSER_VERSION = 4;
 export function sourceText(revision, span) {
     if (span.revisionId !== revision.id)
         throw new Error('Source span belongs to another revision');

@@ -1,15 +1,7 @@
-import { writtenSymbolPattern } from '../theory/chords.js';
-const suffixes = new Set([
-    '', 'm', 'min', 'maj', 'M', '-', 'dim', '°', 'aug', '+', '5', '6', 'm6',
-    '7', 'maj7', 'M7', 'Δ7', 'm7', 'min7', 'mMaj7', 'm7b5', 'm7♭5', 'ø7', 'ø',
-    'dim7', '°7', 'aug7', '+7', '7#5', '7b5', '7b9', '7#9', 'add9', 'madd9',
-    '9', 'm9', 'maj9', 'M9', '11', 'm11', '13', 'm13', 'sus', 'sus2', 'sus4', '7sus4',
-]);
+import { classifyChordNotation } from '../theory/chords.js';
 export function writtenChord(symbol) {
-    const match = writtenSymbolPattern.exec(symbol);
-    if (!match || match[0] !== symbol || !suffixes.has(match[2]))
-        return undefined;
-    return { root: match[1], suffix: match[2], ...(match[3] ? { bass: match[3] } : {}) };
+    const result = classifyChordNotation(symbol);
+    return result.kind === 'supported' || result.kind === 'notation-only' ? result.written : undefined;
 }
 export function looksLikeChord(symbol) {
     return writtenChord(symbol) !== undefined || /^N\.?C\.?$/iu.test(symbol) ||

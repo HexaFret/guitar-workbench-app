@@ -10,6 +10,28 @@ function element(id) {
     return document.querySelector('#' + id);
 }
 const select = (id) => element(id);
+const accentChoice = select('app-accent');
+const accentStorageKey = 'guitar-workbench:accent:v1';
+function applyAccent(value) {
+    const valid = Array.from(accentChoice.options).some(option => option.value === value);
+    accentChoice.value = valid && value !== null ? value : 'gold';
+    document.documentElement.dataset.accent = accentChoice.value;
+}
+try {
+    applyAccent(localStorage.getItem(accentStorageKey));
+}
+catch {
+    applyAccent('gold');
+}
+accentChoice.addEventListener('change', () => {
+    applyAccent(accentChoice.value);
+    try {
+        localStorage.setItem(accentStorageKey, accentChoice.value);
+    }
+    catch {
+        // Keep the selected accent for the current page.
+    }
+});
 const tonic = select('tonic');
 const spelling = select('spelling');
 const mode = select('mode');

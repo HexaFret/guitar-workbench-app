@@ -1,4 +1,5 @@
 import { formatNote } from '../theory/pitch.js';
+import { capoNote, musicalNote } from '../theory/chords.js';
 import { tonicSpellings } from '../lab/model.js';
 import { interpretKeyMetadata, keyLabel, relationship, scaleFit } from './harmony.js';
 export function textElement(tag, text) {
@@ -10,40 +11,62 @@ const evidenceLabels = {
     root: 'In-scale root', triad: 'Matching triad', seventh: 'Scale-contained seventh',
     dominant: 'Dominant to tonic', ending: 'Section ends on tonic',
 };
-export function createHarmonyView(host, change, lineOf, onSource) {
-    function control(label, options, frameChanged = false) {
+export function createHarmonyView(host, setup, change, lineOf, onSource) {
+    function control(label, options, frameChanged = false, parent = fields) {
         const select = textElement('select', '');
         for (const [text, value] of options)
             select.add(new Option(text, value));
         select.addEventListener('change', () => change(frameChanged));
         const field = textElement('label', label);
         field.append(select);
-        fields.append(field);
+        parent.append(field);
         return select;
     }
-    const heading = textElement('h2', 'Harmony');
+    const heading = textElement('h2', 'Chart key and capo');
+    const chartSummary = textElement('div', '');
+    chartSummary.className = 'chart-key-summary';
+    const chartControls = textElement('div', '');
+    chartControls.className = 'chart-capo-controls';
+    const reference = textElement('input', '');
+    reference.type = 'text';
+    reference.autocomplete = 'off';
+    const referenceLabel = textElement('label', 'Key on chart or online');
+    const referenceSource = textElement('small', '');
+    referenceSource.id = 'key-reference-source';
+    reference.setAttribute('aria-describedby', referenceSource.id);
+    reference.placeholder = 'Optional reference key';
+    const referenceField = textElement('div', '');
+    referenceLabel.append(reference);
+    const example = textElement('details', '');
+    const exampleText = textElement('p', '');
+    example.append(textElement('summary', 'Capo example'), exampleText);
+    referenceField.append(referenceLabel, referenceSource);
+    chartControls.append(referenceField);
+    let referenceChart;
+    const summaryAnchor = document.createComment('printed chart information');
     heading.id = 'song-harmony-heading';
-    const setup = textElement('details', '');
     const fields = textElement('div', '');
     fields.className = 'fields harmony-fields';
-    setup.append(textElement('summary', 'Pitch frame and key settings'), fields);
-    const notation = control('Written notation', [['Unresolved', 'unresolved'], ['Written shapes', 'shape'], ['Sounding notation', 'sounding']], true);
-    const capo = control('Song capo', [
-        ['Use chart metadata', ''], ...Array.from({ length: 13 }, (_, fret) => [fret ? String(fret) : 'No capo', String(fret)]),
-    ], true);
-    const keyFrame = control('Imported key pitch frame', [['Unresolved', 'unresolved'], ['Shape key', 'shape'], ['Sounding key', 'sounding']]);
-    const key = control('Manual sounding key', [
-        ['Use candidate ranking', ''],
+    setup.append(fields);
+    const notation = control('Chord notation identified by the source (optional)', [['Unknown', 'unresolved'], ['Source lists chord shapes', 'shape'], ['Source lists concert-pitch chords', 'sounding']], true);
+    const capo = control('Capo position on chart', [
+        ['Use the capo shown on the chart', ''], ...Array.from({ length: 13 }, (_, fret) => [fret ? String(fret) : 'No capo', String(fret)]),
+    ], true, chartControls);
+    chartControls.append(example, chartSummary);
+    const keyFrame = control('Printed key type identified by the chart (optional)', [['Unknown', 'unresolved'], ['Chart labels a shape key', 'shape'], ['Chart labels a concert-pitch key', 'sounding']]);
+    const key = control('Verified concert-pitch key from a chart or reference (optional)', [
+        ['Automatic (app suggestion)', ''],
         ...['major', 'naturalMinor'].flatMap((mode) => tonicSpellings.flat().map((tonic) => [keyLabel({ tonic, mode }), `${tonic}:${mode}`])),
     ]);
-    const numerals = control('Numeral presentation', [['Roman numerals', 'roman'], ['Nashville numbers', 'nashville']]);
+    const numerals = control('How should chord numbers be shown?', [['Roman numerals', 'roman'], ['Nashville numbers', 'nashville']]);
     const status = textElement('p', '');
     status.setAttribute('role', 'status');
     const evidence = textElement('details', '');
     const placeholder = document.createComment('key evidence');
     const evidenceBody = textElement('div', '');
-    evidence.append(textElement('summary', 'Candidate keys and evidence'), evidenceBody);
-    host.append(heading, setup, status, evidence);
+    evidence.append(textElement('summary', 'How did the app suggest a key?'), evidenceBody);
+    setup.append(status, evidence);
+    host.append(heading, chartControls);
     function selectedKey() {
         if (!key.value)
             return undefined;
@@ -51,6 +74,19 @@ export function createHarmonyView(host, change, lineOf, onSource) {
         return { tonic, mode };
     }
     function render(interpretation, rankings) {
+        const chart = interpretation.projection;
+        if (referenceChart?.revision.id !== chart.revision.id || referenceChart.format !== chart.format) {
+            reference.value = '';
+            example.open = false;
+        }
+        referenceChart = chart;
+        const fret = interpretation.capo;
+        example.hidden = fret === undefined;
+        if (fret !== undefined) {
+            const chord = formatNote(capoNote(musicalNote('D'), fret));
+            exampleText.textContent = fret === 0 ? 'With no capo, a D shape produces a D chord.'
+                : `At capo fret ${fret}, a D shape produces ${/^[AEF]/.test(chord) ? 'an' : 'a'} ${chord} chord.`;
+        }
         const manual = selectedKey();
         const active = manual ?? rankings.inferred;
         const frame = interpretation.projection.pitchFrame === 'unresolved' ? 'Pitch frame unresolved' : 'Sounding pitch frame';
@@ -106,6 +142,40 @@ export function createHarmonyView(host, change, lineOf, onSource) {
             }
         }
         const imported = interpretKeyMetadata(interpretation.keyClaims, keyFrame.value, interpretation.capo);
+        const printed = (claims) => [...new Set(claims.map(claim => claim.value?.trim() || claim.raw))].join(' / ') || 'Not in pasted text';
+        const printedCapo = printed(interpretation.capoClaims);
+        referenceSource.textContent = interpretation.keyClaims.length
+            ? `Printed key: ${printed(interpretation.keyClaims)}` : '';
+        capo.options[0].text = interpretation.capoClaims.length
+            ? `From chart: ${printedCapo === '0' ? 'No capo' : printedCapo}` : 'Not in pasted text';
+        const instructions = [];
+        if (interpretation.capoClaims.some(({ claim }) => claim?.kind !== 'capo' || claim.value > 12) ||
+            new Set(interpretation.capoClaims.map(({ claim }) => claim?.value)).size > 1)
+            instructions.push('The chart gives conflicting or unclear capo instructions.');
+        if (imported.status === 'transposed' && imported.shapeKey && imported.soundingKey) {
+            instructions.push(`Capo ${interpretation.capo}: ${keyLabel(imported.shapeKey)} shapes sound as ${keyLabel(imported.soundingKey)}.`);
+        }
+        else if (imported.status === 'sounding' && imported.soundingKey) {
+            instructions.push(`The printed key is confirmed as the sounding key: ${keyLabel(imported.soundingKey)}.`);
+        }
+        else if (imported.status === 'conflicting')
+            instructions.push('The chart lists different keys.');
+        else if (imported.status === 'unsupported')
+            instructions.push('The printed key could not be interpreted.');
+        else if (imported.status === 'unresolved-capo')
+            instructions.push('The capo fret is needed to tell what key these shapes sound in.');
+        if (active)
+            instructions.push(`${manual ? 'Selected sounding key' : 'Suggested key from chords'}: ${keyLabel(active)}.`);
+        if (active && imported.soundingKey && (active.mode !== imported.soundingKey.mode ||
+            musicalNote(active.tonic).pitchClass !== musicalNote(imported.soundingKey.tonic).pitchClass)) {
+            instructions.push('This differs from the sounding key indicated by the chart.');
+        }
+        chartSummary.replaceChildren();
+        if (instructions.length)
+            chartSummary.append(textElement('p', instructions.join(' ')));
+        const scores = textElement('details', '');
+        scores.className = 'key-rankings';
+        scores.append(textElement('summary', 'Show other possible keys'), candidateList);
         const keyStatus = {
             absent: 'No imported key claim',
             conflicting: 'Imported key claims conflict',
@@ -117,8 +187,9 @@ export function createHarmonyView(host, change, lineOf, onSource) {
         }[imported.status];
         const shape = imported.shapeKey ? `Written shape key ${keyLabel(imported.shapeKey)}` : undefined;
         const sounding = imported.soundingKey ? `Chart-derived sounding key claim ${keyLabel(imported.soundingKey)}` : undefined;
-        evidenceBody.replaceChildren(textElement('p', `${interpretation.capoStatus}${interpretation.capo === undefined ? '' : ` · Fret ${interpretation.capo}`}`), textElement('p', [keyStatus, shape, sounding].filter(Boolean).join(' · ')), metadata, textElement('p', `Coverage: ${rankings.supportedCount} of ${interpretation.events.length} events · ${rankings.distinctCount} distinct supported chords. Scores compare observed evidence.`), excluded, candidateList);
+        evidenceBody.replaceChildren(textElement('p', `${interpretation.capoStatus}${interpretation.capo === undefined ? '' : ` · Fret ${interpretation.capo}`}`), textElement('p', [keyStatus, shape, sounding].filter(Boolean).join(' · ')), metadata, textElement('p', `Coverage: ${rankings.supportedCount} of ${interpretation.events.length} events · ${rankings.distinctCount} distinct supported chords. Scores compare observed evidence.`), excluded, scores);
         host.hidden = false;
+        setup.hidden = host.classList.contains('harmony-concealed');
     }
     return {
         settings() {
@@ -129,11 +200,13 @@ export function createHarmonyView(host, change, lineOf, onSource) {
         render,
         conceal(concealed) {
             if (concealed) {
+                chartControls.replaceWith(summaryAnchor);
                 evidence.replaceWith(placeholder);
                 setup.hidden = true;
                 status.hidden = true;
             }
             else {
+                summaryAnchor.replaceWith(chartControls);
                 placeholder.replaceWith(evidence);
                 setup.hidden = false;
                 status.hidden = false;
