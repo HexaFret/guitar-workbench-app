@@ -20,7 +20,7 @@ const notices = {
     'possible-transition': 'Possible transition',
     'possible-turnaround': 'Possible turnaround',
 };
-export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, relationshipOf, renderChord }) {
+export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, relationshipOf, vocabularyNumbers, renderChord }) {
     const chooser = node('select');
     chooser.add(new Option('Learn', 'learn'));
     chooser.add(new Option('Recognize', 'recognize'));
@@ -168,8 +168,27 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, rela
             li.dataset.tone = familyTone(id);
             const countLabel = count === 1 ? '1 occurrence' : `${count} occurrences`;
             li.append(button(`${familyLabel(id)} · ${countLabel}${confirmed ? ` · ${confirmed} confirmed` : ''}`, () => select(example.events), 'roadmap-family'));
-            if (mode !== 'recall')
-                li.append(node('span', describe(example.events), 'roadmap-sequence'));
+            if (mode !== 'recall') {
+                const columns = node('div', '', 'vocabulary-chords');
+                for (const event of example.events.slice(0, EVENT_PAGE_SIZE)) {
+                    const column = node('div', '', 'vocabulary-chord');
+                    if (mode === 'learn')
+                        column.append(node('strong', event.symbol));
+                    for (const { style, text } of vocabularyNumbers(event)) {
+                        const annotation = node('small', text);
+                        annotation.setAttribute('role', 'group');
+                        annotation.setAttribute('aria-label', style === 'roman' ? 'Roman numeral' : 'Nashville number');
+                        column.append(annotation);
+                    }
+                    if (column.childElementCount)
+                        columns.append(column);
+                }
+                if (columns.childElementCount) {
+                    if (example.events.length > EVENT_PAGE_SIZE)
+                        columns.append('…');
+                    li.append(columns);
+                }
+            }
             list.append(li);
         }
         vocabulary.append(node('h3', 'Progression vocabulary'), list);

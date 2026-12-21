@@ -58,7 +58,7 @@ export function createHarmonyView(host, setup, change, lineOf, onSource) {
         ['Automatic (app suggestion)', ''],
         ...['major', 'naturalMinor'].flatMap((mode) => tonicSpellings.flat().map((tonic) => [keyLabel({ tonic, mode }), `${tonic}:${mode}`])),
     ]);
-    const numerals = control('How should chord numbers be shown?', [['Roman numerals', 'roman'], ['Nashville numbers', 'nashville']]);
+    const numerals = control('How should chord numbers be shown?', [['Roman numerals', 'roman'], ['Nashville numbers', 'nashville'], ['Both', 'both'], ['Off', 'off']]);
     const status = textElement('p', '');
     status.setAttribute('role', 'status');
     const evidence = textElement('details', '');
@@ -195,7 +195,15 @@ export function createHarmonyView(host, setup, change, lineOf, onSource) {
         settings() {
             return { notation: notation.value, ...(capo.value ? { capo: Number(capo.value) } : {}) };
         },
-        style: () => numerals.value,
+        style: () => numerals.value === 'nashville' ? 'nashville' : 'roman',
+        vocabularyStyles() {
+            switch (numerals.value) {
+                case 'both': return ['roman', 'nashville'];
+                case 'off': return [];
+                case 'nashville': return ['nashville'];
+                default: return ['roman'];
+            }
+        },
         selectedKey,
         render,
         conceal(concealed) {

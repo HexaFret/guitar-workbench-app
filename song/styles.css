@@ -43,8 +43,9 @@
 .roadmap-vocabulary { margin: 14px 0; }
 .roadmap-vocabulary h3, .roadmap-section h3, .roadmap-detail h3 { margin: 0 0 8px; font-size: .98rem; }
 .roadmap-vocabulary ul { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-.roadmap-vocabulary li { min-width: 0; display: grid; border: 1px solid var(--border); border-radius: 8px; }
-.roadmap-vocabulary li span { padding: 4px 8px; }
+.roadmap-vocabulary li { max-width: 100%; min-width: 0; display: grid; border: 1px solid var(--border); border-radius: 8px; }
+.vocabulary-chords { display: flex; flex-wrap: wrap; align-items: start; gap: .35rem .75rem; padding: 4px 8px; }
+.vocabulary-chord { display: grid; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .roadmap-family { color: var(--accent); border-color: transparent; text-align: left; }
 
 .roadmap-timeline { display: flex; align-items: end; gap: .35rem; overflow-x: auto; padding: 5px; }

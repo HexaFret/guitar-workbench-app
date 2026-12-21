@@ -71,6 +71,13 @@ const roadmap = createRoadmapView(element('harmonic-roadmap'), {
     onSource,
     lineOf,
     hasKey: () => Boolean(activeKey()),
+    vocabularyNumbers(event) {
+        const chord = interpretation.byId.get(event.id)?.chord;
+        const key = activeKey();
+        if (!chord || !key)
+            return [];
+        return harmony.vocabularyStyles().map(style => ({ style, text: relationship(chord, key, style) }));
+    },
     relationshipOf(event) {
         return relationship(interpretation.byId.get(event.id)?.chord, activeKey(), harmony.style());
     },
