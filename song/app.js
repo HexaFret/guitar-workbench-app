@@ -69,6 +69,7 @@ const roadmap = createRoadmapView(element('harmonic-roadmap'), {
             source.scrollTo(sourceScroll);
     },
     onSource,
+    printFacts: () => harmony.printFacts(interpretation),
     lineOf,
     hasKey: () => Boolean(activeKey()),
     vocabularyNumbers(event) {

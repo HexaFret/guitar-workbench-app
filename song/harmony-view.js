@@ -192,6 +192,19 @@ export function createHarmonyView(host, setup, change, lineOf, onSource) {
         setup.hidden = host.classList.contains('harmony-concealed');
     }
     return {
+        printFacts(interpretation) {
+            const keys = [...new Set(interpretation.keyClaims.map(claim => claim.value?.trim()).filter(Boolean))];
+            const facts = [];
+            if (keys.length)
+                facts.push('Chart key: ' + keys.join(' / '));
+            if (reference.value.trim())
+                facts.push('Reference key: ' + reference.value.trim());
+            if (interpretation.capo !== undefined) {
+                const label = capo.value ? 'Selected capo' : 'Chart capo';
+                facts.push(label + ': ' + (interpretation.capo || 'No capo'));
+            }
+            return facts;
+        },
         settings() {
             return { notation: notation.value, ...(capo.value ? { capo: Number(capo.value) } : {}) };
         },

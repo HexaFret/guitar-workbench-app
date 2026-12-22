@@ -135,3 +135,30 @@
 @media (max-width: 600px) {
   .chart-capo-controls details { margin-top: 0; }
 }
+
+.range-editor { margin-block: .5rem; }
+.range-editor input[type="number"] { width: 7rem; max-width: 100%; }
+.range-preview { max-height: 6rem; overflow: auto; overflow-wrap: anywhere; }
+.roadmap-corrections input[type="text"] { max-width: 100%; }
+
+.print-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.print-controls input[type="text"] { width: 12rem; }
+.play-along-paper { display: none; }
+@page play-along { size: letter landscape; margin: .45in; }
+@media print {
+  html:has(#song-view:not([hidden])), body:has(#song-view:not([hidden])) { color-scheme: light; background: white; color: black; }
+  body:has(#song-view:not([hidden])) > main { display: none; }
+  .play-along-paper { display: block; page: play-along; font: 11pt/1.45 system-ui, sans-serif; overflow-wrap: anywhere; }
+  .play-along-paper h1 { font-size: 19pt; }
+  .play-along-paper h2, .play-along-paper h3 { font-size: 13pt; margin: 8pt 0 3pt; break-after: avoid; }
+  .paper-start { display: inline-block; vertical-align: bottom; max-width: 100%; margin: 1pt 0; }
+  .paper-start > strong { display: block; font-size: 9pt; }
+  .paper-tile, .paper-key { display: inline-block; max-width: 100%; border: 1pt solid currentColor; padding: 1pt 4pt; }
+  .paper-tile[data-tone], .paper-vocabulary li[data-tone] > .paper-key {
+    color: white; background: var(--phrase-fill); print-color-adjust: exact; -webkit-print-color-adjust: exact;
+  }
+  .paper-vocabulary ul { list-style: none; padding: 0; }
+  .paper-vocabulary li { display: block; border-top: .5pt solid #aaa; padding: 3pt 0; }
+  .paper-vocabulary .vocabulary-chords { display: inline; padding: 0; }
+  .paper-vocabulary .vocabulary-chord { display: inline-grid; vertical-align: top; margin: 0 4pt; }
+}

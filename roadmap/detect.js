@@ -374,6 +374,13 @@ export function adoptAlternative(chart, roadmap, previous, familyId, match, conf
         !family?.matches.some(({ start, length }) => start === match.start && length === match.length)) {
         throw new Error('This candidate is no longer available in the chart revision.');
     }
+    return confirmRange(chart, roadmap, previous, match, confirmation);
+}
+export function confirmRange(chart, roadmap, previous, match, confirmation = {}) {
+    if (roadmap.revisionId !== chart.revision.id || !Number.isInteger(match.start) || !Number.isInteger(match.length) ||
+        match.start < 0 || match.length < 1 || match.start + match.length > chart.chords.length) {
+        throw new Error('Choose valid first and last chords in this chart revision.');
+    }
     const conflicts = conflictingOwnerSlots(roadmap, match);
     if (conflicts.length && !confirmation.replaceOwner) {
         throw new Error('Confirm replacement of overlapping owner-confirmed groupings.');
