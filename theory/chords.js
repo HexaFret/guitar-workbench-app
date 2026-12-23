@@ -12,6 +12,7 @@ export const chordVocabulary = [
     definition(['m', 'min', '-'], 'minor', minor),
     definition(['dim', '°'], 'diminished', diminished),
     definition(['aug', '+'], 'augmented', augmented),
+    definition(['5'], 'power', [[1, 0], [5, 7]]),
     definition(['sus2'], 'suspended', [[1, 0], [2, 2], [5, 7]]),
     definition(['sus4', 'sus'], 'suspended', [[1, 0], [4, 5], [5, 7]]),
     definition(['7sus4', '7sus'], 'suspended', [[1, 0], [4, 5], [5, 7], [7, 10]]),
@@ -37,7 +38,7 @@ const writtenSymbolPattern = symbolPattern(rootPattern);
 // Derived sounding roots and basses can require more than two repeated ASCII accidentals.
 const interpretationPattern = symbolPattern('[A-G](?:#+|b+|♯+|♭+|𝄪|𝄫)?');
 // These established chart spellings have no complete formula in the current vocabulary.
-const notationOnly = new Set(['5', 'mMaj7', 'aug7', '+7', '7#5', '7b5', '7b9', '7#9', '11', 'm11', '13', 'm13']);
+const notationOnly = new Set(['mMaj7', 'aug7', '+7', '7#5', '7b5', '7b9', '7#9', '11', 'm11', '13', 'm13']);
 export function classifyChordNotation(symbol, frame = 'written') {
     const pattern = frame === 'written' ? writtenSymbolPattern : interpretationPattern;
     const match = pattern.exec(symbol);
