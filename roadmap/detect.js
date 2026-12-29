@@ -176,6 +176,86 @@ function collectVariations(windows, families) {
     }
     return { proposals, limited: false };
 }
+/** Compare covers only for an exactly aligned section with two internal passes
+ * differing at one event. Aligned section copies corroborate boundaries; the
+ * recurrence inside the section supplies independent phrase evidence. */
+function alignedPhraseCover(sections, ranges, rows, tokens, families, maxWindow) {
+    const copies = new Map();
+    for (const [id, evidence] of sections) {
+        if (evidence.kind !== 'exact' || !evidence.reference)
+            continue;
+        const group = copies.get(evidence.reference) ?? [ranges.get(evidence.reference)];
+        group.push(ranges.get(id));
+        copies.set(evidence.reference, group);
+    }
+    if (!copies.size)
+        return [];
+    const byLength = new Map();
+    for (const family of families) {
+        const length = family.tokens.length;
+        if (length > maxWindow)
+            continue;
+        const starts = byLength.get(length) ?? new Map();
+        for (const match of family.matches)
+            starts.set(match.start, family.id);
+        byLength.set(length, starts);
+    }
+    const result = [];
+    for (const group of copies.values()) {
+        const reference = group[0];
+        const period = reference.length / 2;
+        if (!Number.isInteger(period) || period > 2 * maxWindow)
+            continue;
+        const differences = [];
+        for (let i = 0; i < period; i++) {
+            if (tokens[reference.start + i] !== tokens[reference.start + period + i])
+                differences.push(i);
+        }
+        if (differences.length !== 1)
+            continue;
+        const changed = differences[0];
+        const passes = group.flatMap(({ start }) => [start, start + period]);
+        if (!group.some(({ start }) => rows.has(start + period)))
+            continue;
+        let best = [];
+        let bestVotes = 0;
+        let bestExact = 0;
+        for (let cut = 2; cut <= period - 2; cut++) {
+            // Keep the changed chord localized by matching context on both sides.
+            const leftChanged = changed < cut;
+            const begin = leftChanged ? 0 : cut;
+            const end = leftChanged ? cut : period;
+            if (changed <= begin || changed >= end - 1)
+                continue;
+            const left = byLength.get(cut);
+            const right = byLength.get(period - cut);
+            if (!left || !right)
+                continue;
+            const votes = passes.filter(start => rows.has(start + cut)).length;
+            if (votes <= passes.length / 2)
+                continue;
+            const exactLength = leftChanged ? period - cut : cut;
+            if (votes < bestVotes || (votes === bestVotes && exactLength < bestExact))
+                continue;
+            const cover = [];
+            for (const start of passes) {
+                const first = left.get(start);
+                const second = right.get(start + cut);
+                if (!first || !second)
+                    break;
+                cover.push({ start, length: cut, familyId: first }, { start: start + cut, length: period - cut, familyId: second });
+            }
+            if (cover.length !== passes.length * 2)
+                continue;
+            // A tied boundary has no independent justification over the row cover.
+            best = votes === bestVotes && exactLength === bestExact ? [] : cover;
+            bestVotes = votes;
+            bestExact = exactLength;
+        }
+        result.push(...best);
+    }
+    return result;
+}
 export function buildRoadmap(chart, { bounds = INITIAL_WINDOW, registry: previous, corrections = [], selection = 'compression' } = {}) {
     validateBounds(bounds);
     const tokens = chart.chords.slice(0, ANALYSIS_EVENT_LIMIT).map((event) => exactToken(event, chart.pitchFrame));
@@ -275,6 +355,9 @@ export function buildRoadmap(chart, { bounds = INITIAL_WINDOW, registry: previou
         b.tokens.length - a.tokens.length || a.matches[0].start - b.matches[0].start || compareText(a.signature, b.signature));
     if (structural && sections) {
         const rowLengths = new Map(rowRanges.map(({ start, length }) => [start, length]));
+        for (const phrase of alignedPhraseCover(sections, structural.sections, rowLengths, tokens, families, bounds.max)) {
+            add(phrase, 'repeat', { familyId: phrase.familyId });
+        }
         const aligned = ranked.map((family) => ({
             family,
             matches: family.matches.filter(({ start, length }) => rowLengths.get(start) === length && available({ start, length })),

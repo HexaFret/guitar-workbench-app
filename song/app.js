@@ -202,7 +202,7 @@ function sourceButton(label, location, result, onReveal) {
 }
 function renderChart(result) {
     renderSource(result);
-    const name = result.format === 'chordpro' ? 'BandHelper ChordPro' : 'Ultimate Guitar plain text';
+    const name = Array.from(format.options).find(option => option.value === result.format).text;
     const formatLabel = result.formatChoice === 'auto' ? 'Detected' : 'Selected';
     status.textContent = `${formatLabel} format: ${name}`;
     const sections = result.sections.filter(({ label, chords }) => label !== null || chords.length > 0);
