@@ -93,14 +93,22 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, rela
         return label;
     }
     const occurrenceNames = new Map();
+    const familyNames = new Map();
+    function nameOf(slot) {
+        if (mode !== 'learn')
+            return undefined;
+        return occurrenceNames.get(slot.events[0].id)?.name ?? (slot.familyId ? familyNames.get(slot.familyId) : undefined);
+    }
     function slotLabel(slot) {
         if (slot.kind === 'owner') {
             const status = slot.familyId ? `${familyLabel(slot.familyId)} · Confirmed group` : 'Confirmed group';
-            const name = mode === 'learn' && occurrenceNames.get(slot.events[0].id)?.name;
+            const name = nameOf(slot);
             return name ? `${status} · ${name}` : status;
         }
         if (slot.familyId)
-            return `${familyLabel(slot.familyId)} · Exact repeat`;
+            return [familyLabel(slot.familyId), 'Exact repeat', nameOf(slot)].filter(Boolean).join(' · ');
+        if (nameOf(slot))
+            return nameOf(slot);
         if (slot.kind === 'variation')
             return `Possible variation · ${slot.variations.map(({ familyId }) => familyLabel(familyId)).join(' / ')}`;
         return slot.interpretation ? notices[slot.interpretation] : slot.rowCandidate ? 'Row-aligned phrase candidate' : 'Ungrouped';
@@ -170,20 +178,24 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, rela
         target.replaceChildren();
         const byFamily = new Map();
         for (const slot of roadmap.slots) {
-            if (!slot.familyId)
+            const key = slot.familyId ?? (slot.kind === 'owner' && mode === 'learn' ? slot.id : undefined);
+            if (!key)
                 continue;
-            const grouped = byFamily.get(slot.familyId);
+            const grouped = byFamily.get(key);
             if (grouped)
                 grouped.push(slot);
             else
-                byFamily.set(slot.familyId, [slot]);
+                byFamily.set(key, [slot]);
         }
         const list = node('ul');
         for (const [id, occurrences] of byFamily) {
             const example = occurrences[0];
             const li = node('li');
-            li.dataset.tone = familyTone(id);
-            const title = `${familyLabel(id)} ×${occurrences.length}`;
+            if (example.familyId)
+                li.dataset.tone = familyTone(id);
+            const name = occurrences.length === 1 ? nameOf(example) : mode === 'learn' && familyNames.get(id);
+            const label = example.familyId ? [familyLabel(id), name].filter(Boolean).join(' · ') : name || 'Confirmed group';
+            const title = `${label} ×${occurrences.length}`;
             li.append(paper ? node('strong', title, 'paper-key') :
                 button(title, () => select(example.events), 'roadmap-family'));
             if (mode !== 'recall') {
@@ -245,7 +257,7 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, rela
                 next += 1;
             }
             const strip = sections.get(slot.sectionId).strip;
-            const name = mode === 'learn' && slot.kind === 'owner' ? occurrenceNames.get(slot.events[0].id)?.name : '';
+            const name = nameOf(slot);
             const compact = slot.familyId ? [familyLabel(slot.familyId), name].filter(Boolean).join(' · ') : name || slotLabel(slot);
             const tile = button(compact + (run.length > 1 ? ` ×${run.length}` : ''), () => select(slot.events), 'phrase-tile');
             tile.title = slotLabel(slot);
@@ -453,18 +465,32 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, rela
         const wrapper = node('div');
         const field = node('input');
         field.type = 'text';
-        field.value = occurrenceNames.get(slot.events[0].id)?.name ?? '';
+        field.value = nameOf(slot) ?? '';
         const label = node('label', 'Phrase name (optional)');
         label.append(field);
-        wrapper.append(label, button('Save phrase name', () => {
+        const save = () => {
             const name = field.value.trim();
-            if (name)
+            const first = slot.events[0].id;
+            const shared = slot.familyId && !occurrenceNames.has(first) && (familyNames.has(slot.familyId) ||
+                roadmap.slots.some(other => other !== slot && other.familyId === slot.familyId));
+            if (slot.familyId && shared) {
+                if (name)
+                    familyNames.set(slot.familyId, name);
+                else
+                    familyNames.delete(slot.familyId);
+            }
+            else if (name)
                 occurrenceNames.set(slot.events[0].id, { last: slot.events.at(-1).id, name });
             else
                 occurrenceNames.delete(slot.events[0].id);
             render();
             detail.querySelector('h3')?.focus();
-        }));
+        };
+        field.addEventListener('keydown', event => { if (event.key === 'Enter') {
+            event.preventDefault();
+            save();
+        } });
+        wrapper.append(label, button('Save phrase name', save));
         return wrapper;
     }
     function renderCorrections(slot) {
@@ -472,8 +498,6 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, rela
         controls.append(node('summary', 'Edit boundaries'));
         if (mode === 'learn') {
             controls.append(rangeEditor(slot));
-            if (slot.kind === 'owner')
-                controls.append(nameEditor(slot));
         }
         const events = slot.events;
         const next = roadmap.slots[roadmap.slots.indexOf(slot) + 1];
@@ -503,7 +527,7 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, rela
             ], confirm.checked)));
         }
         if (next) {
-            actions.append(button('Join with next', () => changeBoundaries([group([...events, ...next.events])], confirm.checked)));
+            actions.append(button('Join with next', () => changeBoundaries([{ ...group([...events, ...next.events]), teach: true }], confirm.checked)));
             if (events.length > 1)
                 actions.append(button('Move boundary left', () => changeBoundaries([
                     group(events.slice(0, -1)), group([events.at(-1), ...next.events]),
@@ -631,6 +655,8 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, rela
         const events = slot.events;
         const range = `Lines ${lineOf(events[0])}–${lineOf(events.at(-1))} · ${events.length} ${events.length === 1 ? 'event' : 'events'}`;
         detail.append(title, node('p', range));
+        if (mode === 'learn')
+            detail.append(nameEditor(slot));
         if (slot.familyId) {
             const members = roadmap.slots.filter(other => other.familyId === slot.familyId);
             const confirmed = members.filter(other => other.provenance === 'owner').length;
@@ -857,7 +883,7 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, rela
                 visibleFamilies.set(family.signature, family);
         }
         // In this revision a contiguous span is uniquely identified by its endpoints.
-        const owners = new Map(roadmap.slots.filter(slot => slot.kind === 'owner')
+        const owners = new Map(roadmap.slots
             .map(slot => [slot.events[0].id, slot.events.at(-1).id]));
         for (const [first, { last }] of occurrenceNames) {
             if (owners.get(first) !== last)
@@ -899,6 +925,7 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, rela
                 const titles = new Set(next.directives.filter(d => d.kind === 'metadata' && (d.name === 'title' || d.name === 't'))
                     .map(d => d.value?.trim()).filter(Boolean));
                 importedTitle = titles.size === 1 ? [...titles][0] : '';
+                familyNames.clear();
                 occurrenceNames.clear();
                 timeline.scrollLeft = 0;
                 selected = undefined;
@@ -906,6 +933,10 @@ export function createRoadmapView(host, { onMode, onSource, lineOf, hasKey, rela
                 alternatives.open = false;
                 expanded.clear();
                 inspectedSection = undefined;
+            }
+            if (chart && chart.pitchFrame !== next.pitchFrame) {
+                familyNames.clear();
+                occurrenceNames.clear();
             }
             chart = next;
             inspected = undefined;

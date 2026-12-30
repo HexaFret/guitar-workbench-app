@@ -46,7 +46,7 @@ function crossesSections(events) {
 }
 export function applyCorrection(chart, previous, ranges, confirmedCrossing = false) {
     const covered = new Set();
-    const added = ranges.map(({ kind, events }) => {
+    const added = ranges.map(({ kind, events, teach }) => {
         if (!isContiguous(events) || events.some((event) => chart.chords[event.order]?.id !== event.id || covered.has(event.id))) {
             throw new Error('Select adjacent, nonoverlapping chord events in this chart revision.');
         }
@@ -58,7 +58,7 @@ export function applyCorrection(chart, previous, ranges, confirmedCrossing = fal
         return {
             id: `${chart.revision.id}:owner:${events[0].order}:${events.at(-1).order}`,
             revisionId: chart.revision.id, format: chart.format, kind, eventIds: events.map((event) => event.id),
-            crossesSections: crosses, provenance: 'owner',
+            ...(teach ? { teach } : {}), crossesSections: crosses, provenance: 'owner',
         };
     });
     const retained = previous.flatMap((entry) => {
@@ -77,7 +77,7 @@ export function applyCorrection(chart, previous, ranges, confirmedCrossing = fal
         }
         if (run.length)
             runs.push(run);
-        return runs.map((eventIds) => ({ ...entry, id: `${entry.id}:remaining:${eventIds[0]}`, eventIds }));
+        return runs.map((eventIds) => ({ ...entry, teach: false, id: `${entry.id}:remaining:${eventIds[0]}`, eventIds }));
     });
     return [...retained, ...added];
 }

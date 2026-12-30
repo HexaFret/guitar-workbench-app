@@ -307,6 +307,7 @@ export function buildRoadmap(chart, { bounds = INITIAL_WINDOW, registry: previou
         });
         occupied.fill(1, start, start + length);
     }
+    const definitions = new Map();
     const orderById = new Map(chart.chords.map((event) => [event.id, event.order]));
     for (const correction of corrections) {
         const start = orderById.get(correction.eventIds[0]);
@@ -321,8 +322,13 @@ export function buildRoadmap(chart, { bounds = INITIAL_WINDOW, registry: previou
         }
         if (correction.kind === 'dismiss')
             suppressed.fill(1, start, start + length);
-        else
+        else {
             add({ start, length }, 'owner');
+            const slot = slots.at(-1);
+            if (correction.teach && slot.familyId && slot.sectionIds.length === 1 && start + length <= tokens.length) {
+                definitions.set(slot.familyId, { start, length });
+            }
+        }
     }
     const nested = new Set(chart.groups.flatMap((group) => group.members.flatMap((member) => member.kind === 'group' ? [member.id] : [])));
     for (const group of chart.groups) {
@@ -351,12 +357,50 @@ export function buildRoadmap(chart, { bounds = INITIAL_WINDOW, registry: previou
     if (rowRanges.some(({ length }) => length > STRUCTURE_LIMITS.span)) {
         limits.push('Some chord rows exceeded the phrase analysis span limit.');
     }
+    // Collect before occupying: conflicting candidates, including self-overlaps,
+    // must never depend on definition order. Fall back atomically at the budget.
+    const candidates = [];
+    let work = 0;
+    scan: for (const [familyId, pattern] of definitions) {
+        for (let start = 0; start + pattern.length <= tokens.length; start++) {
+            let offset = 0;
+            while (offset < pattern.length) {
+                if (++work > VARIATION_CHECK_LIMIT)
+                    break scan;
+                const at = start + offset;
+                if (occupied[at] || suppressed[at] || (offset > 0 && breakBefore[at]) ||
+                    tokens[at] !== tokens[pattern.start + offset])
+                    break;
+                offset++;
+            }
+            if (offset === pattern.length)
+                candidates.push({ start, length: offset, familyId });
+        }
+    }
+    if (work > VARIATION_CHECK_LIMIT)
+        limits.push('Confirmed pattern search exceeded its comparison budget.');
+    else {
+        candidates.sort((a, b) => a.start - b.start);
+        let priorEnd = 0;
+        let ambiguous = false;
+        for (const [i, candidate] of candidates.entries()) {
+            const end = candidate.start + candidate.length;
+            if (candidate.start < priorEnd || (candidates[i + 1]?.start ?? Infinity) < end)
+                ambiguous = true;
+            else
+                add(candidate, 'repeat', { familyId: candidate.familyId });
+            priorEnd = Math.max(priorEnd, end);
+        }
+        if (ambiguous)
+            limits.push('Overlapping confirmed pattern matches were left to the existing roadmap.');
+    }
     const ranked = [...families].sort((a, b) => b.benefit - a.benefit ||
         b.tokens.length - a.tokens.length || a.matches[0].start - b.matches[0].start || compareText(a.signature, b.signature));
     if (structural && sections) {
         const rowLengths = new Map(rowRanges.map(({ start, length }) => [start, length]));
         for (const phrase of alignedPhraseCover(sections, structural.sections, rowLengths, tokens, families, bounds.max)) {
-            add(phrase, 'repeat', { familyId: phrase.familyId });
+            if (available(phrase))
+                add(phrase, 'repeat', { familyId: phrase.familyId });
         }
         const aligned = ranked.map((family) => ({
             family,
@@ -473,7 +517,7 @@ export function confirmRange(chart, roadmap, previous, match, confirmation = {})
     const crosses = events[0].sectionId !== events.at(-1).sectionId;
     if (crosses && !confirmation.crossing)
         throw new Error('Confirm the grouping across section headings.');
-    const ranges = [{ kind: 'group', events }];
+    const ranges = [{ kind: 'group', events, teach: true }];
     // Flat corrections already retain their unaffected tails. An occupied hierarchical
     // root drops out as a whole, so carry its unaffected events into the owner overlay.
     for (const slot of conflicts.filter(({ ownerGroupId }) => ownerGroupId)) {
